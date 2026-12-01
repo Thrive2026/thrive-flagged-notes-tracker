@@ -360,6 +360,45 @@ body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color
 .lead-table.compact td.num,.lead-table.compact th{white-space:nowrap;}
 .lead-table.compact td.provider-cell{min-width:210px;}
 .lead-table.compact td.focus-cell{min-width:190px;}
+/* ── 12/1/26: why it flagged, note numbers, pattern notes ── */
+.nc-num{font-family:'IBM Plex Mono',monospace;font-size:12.5px;color:var(--ink-soft);}
+.fb-search.fb-note{flex:0 1 120px;max-width:130px;}
+.ev-box{margin:10px 20px 0;background:var(--bg);border:1px solid var(--rule);border-radius:var(--radius-sm);padding:10px 12px;}
+.ev-item{padding:4px 0 6px 10px;border-left:3px solid var(--rule-strong);margin-bottom:8px;}
+.ev-item:last-child{margin-bottom:0;}
+.ev-item.ev-risk{border-left-color:var(--bad);}
+.ev-item.ev-warn{border-left-color:var(--warn);}
+.ev-item.ev-info{border-left-color:var(--thrive-blue);}
+.ev-item.ev-muted{border-left-color:var(--rule);color:var(--muted);}
+.ev-title{font-size:12.5px;font-weight:600;color:var(--ink);line-height:1.45;}
+.ev-muted .ev-title{color:var(--muted);font-weight:600;}
+.ev-sub{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.45;}
+.ev-quote{font-size:13px;line-height:1.55;color:var(--ink);background:var(--paper);border:1px solid var(--rule);border-radius:6px;padding:6px 10px;margin-top:5px;}
+.ev-sec{display:inline-block;font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--thrive-blue);margin-right:8px;}
+.ev-tag{font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:600;color:var(--muted);background:var(--bg);border:1px solid var(--rule);border-radius:4px;padding:0 5px;white-space:nowrap;}
+.ev-tag-past{color:var(--good);background:var(--good-bg);border-color:transparent;}
+.ev-tag-guess{color:var(--warn);background:var(--warn-bg);border-color:transparent;}
+.ev-more{font-size:11.5px;color:var(--muted);margin-top:4px;}
+.ev-excused{margin:4px 0 0 16px;font-size:12px;line-height:1.5;}
+.ev-excused s{color:var(--muted);}
+.ev-why{color:var(--good);font-style:italic;}
+mark{background:#fbe7a1;color:inherit;padding:0 1px;border-radius:2px;}
+.cg-themes{flex-basis:100%;font-size:11.5px;color:var(--ink-soft);margin-top:2px;}
+.pattern-notes{margin-top:10px;}
+.pattern-notes > summary{cursor:pointer;font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--thrive-blue);}
+.pn-item{background:var(--bg);border:1px solid var(--rule);border-radius:var(--radius-sm);padding:10px 12px;margin-top:8px;}
+.pn-head{font-size:12.5px;color:var(--ink);}
+.pn-facts{font-size:12px;color:var(--ink-soft);margin-top:5px;line-height:1.9;}
+.pn-k{font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-right:4px;}
+.pn-sep{display:inline-block;width:14px;}
+.pn-chip{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:#e8ebf6;color:var(--thrive-blue);}
+.pn-chip.bad{background:var(--bad-bg);color:var(--bad);}
+.pn-chip.warn{background:var(--warn-bg);color:var(--warn);}
+.pn-text{margin-top:6px;}
+.pn-text > summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--thrive-blue);}
+.pn-text .nc-note{margin-top:6px;}
+.pn-text .nc-note p{font-size:13px;line-height:1.6;white-space:pre-wrap;margin:2px 0 0;}
+@media (max-width:640px){.fb-search.fb-note{max-width:none;flex-basis:100%;}.ev-box{margin:10px 12px 0;}}
 </style>
 </head>
 <body>
@@ -389,7 +428,8 @@ let scorecardManagerFilter = 'all';
 let serviceDateFrom = '';              // Service date filter (YYYY-MM-DD), matches Pimsy's Service Date
 let serviceDateTo = '';
 let dateFilterField = 'session_date';  // 'session_date' (Service Date) or 'created_at' (submitted = Pimsy's Released for Review)
-let currentSearch = '';               // search box: client #, coach name or email
+let currentSearch = '';               // search box: client #, note #, coach name or email
+let currentNoteNumber = '';           // Note # box: exact note, shown regardless of tab or filters
 let groupByCoach = true;              // Review Queue: group flagged notes by coach
 let expandedGroups = {};              // coach email -> true when that group is open
 let expandedCards = {};               // note id -> true when "Review note" is open
@@ -657,14 +697,407 @@ async function loadProvisionalStatus() {
 
 function isGoalLinkIssue(issue) { return issueTheme(issue) === 'goal_link'; }
 
+// ══════════════════════════════════════════════════════════════════
+// NOT-COUNTED ISSUES (12/1/26, Debra West's BH Linkage feedback)
+// Some documentation issues the grader raises don't apply to the note in
+// front of it: Linkage peers have no treatment plan, a U1 has no earlier
+// session to compare to, U4-U9 and referral notes record an outcome rather
+// than a conversation, and several "Scope" calls describe things DBH and
+// SAMHSA list as PRS functions. Those issues still show on the card (under
+// "Not counted", with the reason), but they no longer put a note in Needs
+// Review or count against a coach. If every issue on a note is excused, the
+// note isn't a documentation flag. Each rule's reason also feeds the
+// "How flags work" explainer, so the page and the math stay in sync.
+// Rules are matched against the grader's wording, so they're approximate.
+// The real fix is the grader rubric (SETUP.md); these clear the backlog
+// that was graded before it.
+// ══════════════════════════════════════════════════════════════════
+function isLinkageNote(n) {
+  return !!((n.note_type && n.note_type !== 'standard') || /linkage/i.test(String(n.program || '')));
+}
+
+// U-code step (U1-U9), 'referral', or null. The notes table has no single
+// documented column for this, so it checks the likely ones.
+// The DAP note tool saves it as linkage_code (U1-U9 or G).
+var LINKAGE_CODE_FIELDS = ['linkage_code', 'linkage_step', 'u_code', 'ucode', 'service_code', 'billing_code', 'procedure_code', 'modifier', 'contact_type', 'note_subtype', 'note_type'];
+function linkageStep(n) {
+  for (var i = 0; i < LINKAGE_CODE_FIELDS.length; i++) {
+    var v = n[LINKAGE_CODE_FIELDS[i]];
+    if (v == null || v === '') continue;
+    var s = Array.isArray(v) ? v.join(' ') : String(v);
+    var m = s.match(/(?:^|[^a-z0-9])u-?([1-9])(?![0-9])/i);
+    if (m) return 'U' + m[1];
+    if (/referr/i.test(s) || /^\s*G(\d{4})?\s*$/i.test(s)) return 'referral'; // dap-note saves the G-code referral as linkage_code 'G'
+  }
+  return null;
+}
+
+var NOT_COUNTED_RULES = [
+  { id: 'provisional_goal',
+    applies: function(n, issue, theme){ return theme === 'goal_link' && isProvisionalChart(n); },
+    reason: 'Provisional chart: generic goals are expected until the full assessment is done.' },
+  { id: 'linkage_goal',
+    applies: function(n, issue, theme){ return isLinkageNote(n) && (theme === 'goal_link' || /treatment (plan|goal)|\bitp\b/i.test(issue)); },
+    reason: 'BH Linkage peers don’t have a treatment plan or ITP goals.' },
+  { id: 'linkage_u1_progress',
+    applies: function(n, issue, theme){ return isLinkageNote(n) && linkageStep(n) === 'U1' && (theme === 'progress' || /previous|prior|since (the )?last|no progress/i.test(issue)); },
+    reason: 'A U1 is the first engagement, so there’s no earlier progress to compare to.' },
+  { id: 'linkage_outcome',
+    applies: function(n, issue, theme){ var s = linkageStep(n); return isLinkageNote(n) && (s === 'referral' || /^U[4-9]$/.test(s || '')) && theme !== 'scope'; },
+    reason: 'U4–U9 and referral notes record an outcome (attendance, or the referral made). The conversation was documented in the earlier note.' },
+  { id: 'scope_referral_link',
+    applies: function(n, issue, theme){ return theme === 'scope' && /case manag|care coordinat/i.test(issue) && /referr|resource|link|buckeye|\bcm\b|case manager/i.test(issue); },
+    reason: 'Linking peers to referrals and resources, and to their Buckeye case manager, is a PRS function (DBH, SAMHSA, and Buckeye’s Linkage expectations).' },
+  { id: 'scope_options',
+    applies: function(n, issue, theme){ return theme === 'scope' && /options?\b/i.test(issue) && /treatment|recovery|service|level of care|program/i.test(issue); },
+    reason: 'Helping a peer understand their treatment and recovery options is a PRS function (DBH).' },
+  { id: 'scope_stage',
+    applies: function(n, issue, theme){ return theme === 'scope' && /stages? of change|staging|readiness/i.test(issue); },
+    reason: 'Giving the observed example behind a stage of change is taught in the DBH PRS 40-hour training.' },
+  { id: 'scope_presents_as',
+    applies: function(n, issue, theme){ return theme === 'scope' && /presents? as|presentation/i.test(issue); },
+    reason: '“Peer presents as…” comes from the note’s checkbox fields.' },
+  { id: 'scope_peer_history',
+    applies: function(n, issue, theme){ return theme === 'scope' && /suicid|attempt|self-harm|thoughts of harm|hospitali[sz]/i.test(issue) && /own words|self-report|shared|disclos|history|attribut|reported by/i.test(issue) && !/assess|screen|lethality|c-ssrs|columbia|risk level/i.test(issue); },
+    reason: 'Recording what the peer chose to share about their own history isn’t a clinical assessment.' }
+];
+
+function issueNotCountedReason(n, issue) {
+  var s = String(issue || '');
+  var theme = issueTheme(s);
+  for (var i = 0; i < NOT_COUNTED_RULES.length; i++) {
+    if (NOT_COUNTED_RULES[i].applies(n, s, theme)) return NOT_COUNTED_RULES[i].reason;
+  }
+  return null;
+}
+function countedIssues(n) {
+  return (n.compliance_issues || []).filter(function(i){ return !issueNotCountedReason(n, i); });
+}
+
 function isDocQualityFlag(n) {
   if (n.compliance_grade !== 'Needs Improvement' && n.compliance_grade !== 'Non-Compliant') return false;
-  // On a provisional chart, a grade driven only by goal-link issues is expected -- not a flag.
-  if (isProvisionalChart(n)) {
-    var issues = n.compliance_issues || [];
-    if (issues.length && issues.every(isGoalLinkIssue)) return false;
-  }
+  // A grade driven only by issues that don't apply to this note isn't a flag.
+  var issues = n.compliance_issues || [];
+  if (issues.length && !countedIssues(n).length) return false;
   return true;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// WHY IT FLAGGED (12/1/26, manager feedback)
+// Pulls the actual sentences behind each flag out of the note so a manager
+// can see them on the card without opening and reading the whole note.
+//   Risk: sentences with risk words (marked "past" when the sentence talks
+//         about history). If none, the setting words (hospital, ER...) the
+//         safety scan may have reacted to.
+//   Repetitive / copy-paste: the sentences that also appear in the other note.
+//   Documentation: the words the grader quoted. Issues about something
+//         missing say so. Otherwise the closest sentence, labeled as a guess.
+// This is keyword matching, not a second AI read. It points the reviewer
+// at the text; the reviewer still decides.
+// ══════════════════════════════════════════════════════════════════
+var RISK_TERMS = [
+  /\b(suicid\w*|kill(ing)? (my|him|her|them)sel(f|ves)|end(ing)? (my|his|her|their) (own )?life|want(s|ed)? to die|better off dead|self[- ]?harm\w*|(harm|hurt)(ing)? (my|him|her|them)sel(f|ves)|cutting|overdos\w*|homicid\w*|(harm|hurt)(ing)? (others|someone|anyone)|thoughts of (harm|hurting|dying)|weapons?|guns?|abus(e|ed|ing|ive)|assault\w*|domestic violence|unsafe|relaps\w*)\b/gi,
+  /\b(SI|HI|OD)\b/g
+];
+var SETTING_TERMS = [
+  /\b(hospital\w*|inpatient|emergency (room|department)|psych(iatric)? (unit|ward|floor|hold)|crisis (center|unit|stabilization)|observation unit|pink slip\w*)\b/gi,
+  /\b(ER|ED)\b/g
+];
+var PAST_RE = /\b(past|previous(ly)?|history|hx|used to|no longer|years? ago|months? ago|prior|former(ly)?|had (thoughts|attempted)|was hospitali[sz]ed|in the past)\b/i;
+var EV_STOP = {};
+('about above after again against because before being below between both could does doing during each from further have having here into itself more most other ought same should some such than that their theirs them then there these they this those through under until very what when where which while whom with would your yours note notes peer peers client clients session sessions documentation document documented provider coach should specific does not language clinical treatment plan goal goals statement states stated'.split(' ')).forEach(function(w){ EV_STOP[w] = true; });
+
+function splitSentences(text) {
+  if (!text) return [];
+  return String(text).split(/(?<=[.!?])\s+|\n+/).map(function(s){ return s.trim(); }).filter(function(s){ return s.length > 2; });
+}
+function noteSections(n) {
+  return [['Description', n.description_text], ['Assessment', n.assessment_text], ['Plan', n.plan_text]].filter(function(x){ return x[1]; });
+}
+function noteSentences(n) {
+  var out = [];
+  noteSections(n).forEach(function(sec){ splitSentences(sec[1]).forEach(function(s){ out.push({ section: sec[0], text: s }); }); });
+  return out;
+}
+function normWords(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function termRanges(text, regexes) {
+  var ranges = [];
+  regexes.forEach(function(re){
+    re.lastIndex = 0;
+    var m;
+    while ((m = re.exec(text))) { ranges.push([m.index, m.index + m[0].length]); if (!m[0].length) re.lastIndex++; }
+  });
+  return ranges;
+}
+// Escapes text and wraps the given [start, end] ranges in <mark>.
+function markHtml(text, ranges) {
+  text = String(text || '');
+  if (!ranges || !ranges.length) return escapeHtml(text);
+  var r = ranges.slice().sort(function(a, b){ return a[0] - b[0]; });
+  var merged = [];
+  r.forEach(function(x){ var last = merged[merged.length - 1]; if (last && x[0] <= last[1]) last[1] = Math.max(last[1], x[1]); else merged.push([x[0], x[1]]); });
+  var out = '', pos = 0;
+  merged.forEach(function(x){ out += escapeHtml(text.slice(pos, x[0])) + '<mark>' + escapeHtml(text.slice(x[0], x[1])) + '</mark>'; pos = x[1]; });
+  return out + escapeHtml(text.slice(pos));
+}
+function wordRanges(text, words) {
+  var ranges = [], lower = text.toLowerCase();
+  words.forEach(function(w){
+    var re = new RegExp('\\b' + w.replace(/[^a-z0-9]/g, '') + '\\w*', 'g'), m;
+    while ((m = re.exec(lower))) ranges.push([m.index, m.index + m[0].length]);
+  });
+  return ranges;
+}
+function contentWords(s) {
+  return normWords(s).split(' ').filter(function(w){ return w.length >= 5 && !EV_STOP[w]; });
+}
+function shingleSet(text) {
+  var words = normWords(text).split(' ').filter(Boolean);
+  if (words.length < 3) return null;
+  var set = new Set();
+  for (var i = 0; i + 2 < words.length; i++) set.add(words[i] + ' ' + words[i + 1] + ' ' + words[i + 2]);
+  return set;
+}
+
+function riskEvidence(n, sentences) {
+  var hits = [];
+  sentences.forEach(function(s){
+    var r = termRanges(s.text, RISK_TERMS);
+    if (r.length) hits.push({ section: s.section, text: s.text, html: markHtml(s.text, r), tag: PAST_RE.test(s.text) ? 'past' : '' });
+  });
+  return hits;
+}
+function settingEvidence(n, sentences) {
+  var hits = [];
+  sentences.forEach(function(s){
+    var r = termRanges(s.text, SETTING_TERMS);
+    if (r.length) hits.push({ section: s.section, text: s.text, html: markHtml(s.text, r), tag: 'setting' });
+  });
+  return hits;
+}
+// Any extra explanation the safety scan stored alongside ai_concern_flagged.
+function aiConcernDetail(n) {
+  var out = [];
+  // Categories the submission-time safety scan returned (dap-note.html saves them as other_flags).
+  if (Array.isArray(n.other_flags) && n.other_flags.length) out.push(n.other_flags.filter(function(f){ return f !== 'History-Only'; }).join(', ') + (n.other_flags.indexOf('History-Only') > -1 ? ' (scan marked this as history only)' : ''));
+  Object.keys(n).forEach(function(k){
+    if (!/^ai_(concern|risk|flag|safety)/.test(k) || k === 'ai_concern_flagged' || /(_at|_date|_by|flagged)$/.test(k)) return;
+    var v = n[k];
+    if (v == null || v === '' || v === false || v === true) return;
+    out.push(Array.isArray(v) ? v.join(', ') : (typeof v === 'object' ? JSON.stringify(v) : String(v)));
+  });
+  return out;
+}
+
+function issueEvidence(n, issue, sentences) {
+  var body = stripIssueTag(issue);
+  var quotes = [], m;
+  var dq = /[“"]([^“”"]{4,300})[”"]/g;
+  while ((m = dq.exec(body))) quotes.push(m[1].trim());
+  var sq = /(?:^|[\s(:])[‘']([^‘’']{4,200})[’'](?=[\s).,;:—-]|$)/g;
+  while ((m = sq.exec(body))) quotes.push(m[1].trim());
+  var hits = [];
+  quotes.forEach(function(q){
+    var qn = normWords(q);
+    if (!qn) return;
+    var s = sentences.filter(function(x){ return normWords(x.text).indexOf(qn) >= 0; })[0];
+    if (s) {
+      var at = s.text.toLowerCase().indexOf(q.toLowerCase());
+      hits.push({ section: s.section, text: s.text, html: markHtml(s.text, at >= 0 ? [[at, at + q.length]] : [[0, s.text.length]]), tag: 'quote' });
+      return;
+    }
+    // Paraphrased quote: best sentence sharing 60%+ of the quote's words.
+    var qw = qn.split(' ').filter(function(w){ return w.length > 2; });
+    var best = null, bestScore = 0;
+    sentences.forEach(function(x){
+      var sw = ' ' + normWords(x.text) + ' ';
+      var c = qw.filter(function(w){ return sw.indexOf(' ' + w + ' ') >= 0; }).length;
+      var score = qw.length ? c / qw.length : 0;
+      if (score > bestScore) { bestScore = score; best = x; }
+    });
+    if (best && bestScore >= 0.6) hits.push({ section: best.section, text: best.text, html: markHtml(best.text, wordRanges(best.text, qw)), tag: 'close' });
+  });
+  if (hits.length) return { kind: 'quote', hits: hits };
+  if (/\b(no|not|doesn'?t|does not|missing|lacks?|lacking|absent|without|fails? to|never|omit\w*)\b/i.test(body)) return { kind: 'absent', hits: [] };
+  var iw = contentWords(body);
+  var best2 = null, bestN = 0, bestWords = [];
+  sentences.forEach(function(x){
+    var sw = ' ' + normWords(x.text) + ' ';
+    var shared = iw.filter(function(w, i){ return iw.indexOf(w) === i && sw.indexOf(' ' + w) >= 0; });
+    if (shared.length > bestN) { bestN = shared.length; best2 = x; bestWords = shared; }
+  });
+  if (best2 && bestN >= 2) return { kind: 'guess', hits: [{ section: best2.section, text: best2.text, html: markHtml(best2.text, wordRanges(best2.text, bestWords)), tag: 'guess' }] };
+  return { kind: 'none', hits: [] };
+}
+
+function noteByIdLocal(id) {
+  for (var i = 0; i < allNotes.length; i++) if (String(allNotes[i].id) === String(id)) return allNotes[i];
+  return null;
+}
+function sharedSentences(n, sentences, other) {
+  var otherSet = shingleSet([other.description_text, other.assessment_text, other.plan_text].filter(Boolean).join(' '));
+  if (!otherSet) return [];
+  return sentences.filter(function(s){
+    var ss = shingleSet(s.text);
+    if (!ss || ss.size < 4) return false;
+    var c = 0;
+    ss.forEach(function(g){ if (otherSet.has(g)) c++; });
+    return c / ss.size >= 0.6;
+  }).map(function(s){ return { section: s.section, text: s.text, html: '<mark>' + escapeHtml(s.text) + '</mark>', tag: 'repeat' }; });
+}
+
+// Returns { items: [...], marks: [{section, text}] } -- marks are highlighted in the full note.
+function flagEvidence(n) {
+  var sentences = noteSentences(n);
+  var items = [], marks = [];
+  var fmt = function(d){ return d ? new Date(d + 'T00:00:00').toLocaleDateString() : '?'; };
+  function push(item) { items.push(item); (item.hits || []).forEach(function(h){ marks.push({ section: h.section, text: h.text }); }); }
+  var risk = (n.ai_concern_flagged || n.concern_flagged) ? riskEvidence(n, sentences) : [];
+
+  if (n.ai_concern_flagged && !n.concern_flagged) {
+    var detail = aiConcernDetail(n);
+    var item = { cls: 'risk', title: 'Possible risk the coach didn’t flag', sub: detail.length ? 'Safety scan: ' + detail.join(' · ') : '', hits: risk };
+    if (!risk.length) {
+      var setting = settingEvidence(n, sentences);
+      item.empty = sentences.length ? 'No risk words found in the note.' + (setting.length ? ' The scan may have reacted to where the session happened:' : ' Read the full note to see what the scan picked up.') : 'No note text was saved. Check the note in Pimsy.';
+      item.hits = setting;
+    }
+    push(item);
+  }
+  if (n.concern_flagged) {
+    var types = (n.concern_type && n.concern_type.length) ? n.concern_type.join(', ') : '';
+    push({ cls: 'risk', title: 'Coach reported a concern' + (types ? ': ' + types : ''), hits: risk, empty: risk.length ? '' : 'No risk words found in the note text.' });
+  }
+  if (isUnknownAuthor(n)) push({ cls: 'risk', title: 'Written under an email no manager owns (' + String(n.provider_email || 'blank') + ')', hits: [] });
+
+  var sim = (noteSimilarity[n.id] || []).slice().sort(function(a, b){ return b.sim - a.sim; });
+  [sim.filter(function(x){ return x.crossClient; })[0], sim.filter(function(x){ return !x.crossClient; })[0]].forEach(function(x){
+    if (!x) return;
+    var other = noteByIdLocal(x.id);
+    var shared = other ? sharedSentences(n, sentences, other) : [];
+    push({ cls: x.crossClient ? 'risk' : 'warn',
+      title: (x.crossClient ? 'Matches client ' + (x.client || '?') + '’s note' : 'Repeats this client’s note') + (other ? ' #' + noteNumberLabel(other) : '') + ' from ' + fmt(x.date) + ' (' + Math.round(x.sim * 100) + '% the same)',
+      hits: shared, empty: shared.length ? '' : 'The overlap is spread across the note rather than in whole sentences.' });
+  });
+
+  var issues = n.compliance_issues || [];
+  if (isDocQualityFlag(n)) {
+    var counted = issues.filter(function(i){ return !issueNotCountedReason(n, i); });
+    if (!counted.length) push({ cls: 'warn', title: 'Documentation graded ' + n.compliance_grade + (n.compliance_score != null ? ' (' + n.compliance_score + '/100)' : ''), hits: [], empty: 'The grader didn’t list specific issues.' });
+    counted.forEach(function(i){
+      var tag = issueTag(i), ev = issueEvidence(n, i, sentences);
+      push({ cls: n.compliance_grade === 'Non-Compliant' ? 'risk' : 'warn', label: tag || 'Documentation', title: stripIssueTag(i), hits: ev.hits,
+        empty: ev.kind === 'absent' ? 'This is about something missing from the note, so there’s no sentence to point to.' : (ev.kind === 'none' ? 'Couldn’t match this to a sentence. Read the note to check.' : ''),
+        guess: ev.kind === 'guess' });
+    });
+  }
+  var excused = issues.map(function(i){ return { issue: i, reason: issueNotCountedReason(n, i) }; }).filter(function(x){ return x.reason; });
+  if (excused.length) items.push({ cls: 'muted', excused: excused });
+  if (n.itp_flagged) push({ cls: 'info', title: 'Coach flagged an ITP update', hits: [] });
+  return { items: items, marks: marks };
+}
+
+var EV_TAG_LABEL = { past: 'past / history', setting: 'setting', close: 'close match', guess: 'closest sentence, best guess' };
+function evidenceHtml(ev, gradeLine) {
+  if (!ev.items.length) return '';
+  var MAX = 3;
+  var html = ev.items.map(function(it){
+    if (it.excused) {
+      return '<div class="ev-item ev-muted"><div class="ev-title">Not counted (' + it.excused.length + ')</div><ul class="ev-excused">'
+        + it.excused.map(function(x){ var tag = issueTag(x.issue); return '<li><s>' + (tag ? escapeHtml(tag) + ': ' : '') + escapeHtml(stripIssueTag(x.issue)) + '</s><span class="ev-why"> ' + escapeHtml(x.reason) + '</span></li>'; }).join('')
+        + '</ul></div>';
+    }
+    var hits = it.hits || [];
+    var quotes = hits.slice(0, MAX).map(function(h){
+      return '<div class="ev-quote"><span class="ev-sec">' + escapeHtml(h.section) + '</span>' + h.html
+        + (EV_TAG_LABEL[h.tag] ? ' <span class="ev-tag ev-tag-' + h.tag + '">' + EV_TAG_LABEL[h.tag] + '</span>' : '') + '</div>';
+    }).join('');
+    if (hits.length > MAX) quotes += '<div class="ev-more">+' + (hits.length - MAX) + ' more, highlighted in the full note</div>';
+    return '<div class="ev-item ev-' + it.cls + '"><div class="ev-title">' + (it.label ? '<b>' + escapeHtml(it.label) + ':</b> ' : '') + escapeHtml(it.title) + '</div>'
+      + (it.sub ? '<div class="ev-sub">' + escapeHtml(it.sub) + '</div>' : '')
+      + (it.empty ? '<div class="ev-sub">' + escapeHtml(it.empty) + '</div>' : '')
+      + quotes + '</div>';
+  }).join('');
+  return '<div class="ev-box"><div class="nc-label">Why it flagged' + (gradeLine ? ' <span class="nc-score">' + escapeHtml(gradeLine) + '</span>' : '') + '</div>' + html + '</div>';
+}
+
+// Full note text with the evidence sentences highlighted.
+function highlightSection(text, sectionName, marks) {
+  text = String(text || '');
+  var ranges = [];
+  marks.forEach(function(m){
+    if (m.section !== sectionName || !m.text) return;
+    var at = text.indexOf(m.text);
+    if (at >= 0) ranges.push([at, at + m.text.length]);
+  });
+  return markHtml(text, ranges);
+}
+
+// ── NOTE NUMBERS ──
+// Shows the Pimsy note number when the notes table has one (pimsy_note_number,
+// see SETUP.md), otherwise the tracker's own record id.
+function noteNumber(n) {
+  if (n.pimsy_note_number != null && n.pimsy_note_number !== '') return String(n.pimsy_note_number);
+  return n.id != null ? String(n.id) : '';
+}
+function noteNumberLabel(n) {
+  var s = noteNumber(n);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(s) ? s.slice(0, 8) : s;
+}
+function matchesNoteNumber(n, q) {
+  q = String(q || '').trim().replace(/^#/, '').toLowerCase();
+  if (!q) return true;
+  var a = noteNumber(n).toLowerCase(), b = String(n.id == null ? '' : n.id).toLowerCase();
+  if (a === q || b === q || noteNumberLabel(n).toLowerCase() === q) return true;
+  return q.length >= 6 && (a.indexOf(q) === 0 || b.indexOf(q) === 0);
+}
+
+// ── REGENERATED NOTES (12/1/26) ──
+// dap-note.html saves a row every time a coach clicks Generate, so a note that
+// was regenerated twice shows up three times: in Needs Review, and in Caseload
+// Patterns (where one session could look like "3 of the last 3 sessions").
+// Rows with the same coach, client, service date and note type are treated as
+// one note and only the latest is kept. If someone already acted on one copy,
+// that copy is kept instead. The card says how many copies were folded in.
+function isHistoryOnly(n) { return Array.isArray(n.other_flags) && n.other_flags.indexOf('History-Only') > -1; }
+function hasReviewActivity(r) { return !!(r.reviewed || r.escalated || r.director_escalated || r.ur_referred); }
+function collapseRegenerated(rows) {
+  var groups = {}, out = [];
+  rows.forEach(function(r){
+    if (!r.client_number || !r.session_date || !r.provider_email) { out.push(r); return; }
+    var k = [String(r.provider_email).toLowerCase(), String(r.client_number).trim(), r.session_date, r.note_type || '', r.linkage_code || ''].join('|');
+    (groups[k] = groups[k] || []).push(r);
+  });
+  Object.keys(groups).forEach(function(k){
+    var g = groups[k];
+    if (g.length === 1) { out.push(g[0]); return; }
+    var active = g.filter(hasReviewActivity);
+    var pool = active.length ? active : g;
+    pool.sort(function(a, b){ return String(b.created_at || '').localeCompare(String(a.created_at || '')) || String(b.id).localeCompare(String(a.id)); });
+    var keep = pool[0];
+    // Keep every copy someone acted on (each has its own review history); fold in the rest.
+    active.forEach(function(r){ if (r !== keep) out.push(r); });
+    keep._copies = g.length - Math.max(active.length, 1);
+    out.push(keep);
+  });
+  return out;
+}
+
+// ── RELEASED FOR REVIEW ONLY (12/1/26) ──
+// Managers only want notes the coach has released for review in Pimsy. That
+// status comes from Pimsy, so it needs pimsy_released_at filled in (SETUP.md).
+// Until at least one loaded note has it, nothing is hidden, so adding the
+// column early can't empty the tracker. Notes someone already acted on
+// (reviewed, escalated, referred) always stay visible.
+var RELEASE_FIELD = 'pimsy_released_at';
+var releaseGate = { active: false, hidden: 0 };
+function releasedOnly(rows) {
+  var active = rows.some(function(r){ return r[RELEASE_FIELD] != null && r[RELEASE_FIELD] !== ''; });
+  if (!active) return { rows: rows, active: false, hidden: 0 };
+  var kept = rows.filter(function(r){
+    return (r[RELEASE_FIELD] != null && r[RELEASE_FIELD] !== '') || r.reviewed || r.escalated || r.director_escalated || r.ur_referred;
+  });
+  return { rows: kept, active: true, hidden: rows.length - kept.length };
 }
 
 // Note-level coaching flags. Returns an array of theme keys.
@@ -849,7 +1282,7 @@ function reviewPrompts(n) {
     out.push({ level: 'info', text: 'Provisional chart: the full assessment isn’t done yet (provisional assessment ' + fmt(prov.p) + '), so treatment-plan goals are expected to be generic. Don’t send back for goal link alone.' });
   }
   if (isDocQualityFlag(n)) {
-    out.push({ level: 'coaching', text: 'Documentation graded ' + n.compliance_grade + ' (issues below). Send back to the coach if it needs revision before audit or billing.' });
+    out.push({ level: 'coaching', text: 'Documentation graded ' + n.compliance_grade + ' (see Why it flagged above). Send back to the coach if it needs revision before audit or billing.' });
   }
   if (n.itp_flagged) {
     out.push({ level: 'info', text: 'Coach flagged an ITP update. Confirm the treatment plan update is scheduled. Refer to Utilization Review if the level of care may need to change.' });
@@ -993,7 +1426,9 @@ async function loadAndRenderDashboard() {
     return;
   }
 
-  allNotes = data || [];
+  var rel = releasedOnly(collapseRegenerated(data || []));
+  releaseGate = { active: rel.active, hidden: rel.hidden };
+  allNotes = rel.rows;
   await loadProvisionalStatus();
   noteSimilarity = computeNoteSimilarity(allNotes);
   lastSyncedAt = new Date();
@@ -1058,7 +1493,8 @@ function renderShell(loading) {
             <span id="teamViewLabel" class="team-view-label">${currentReviewer.isDirector ? 'All notes across your teams' : 'All notes from your team'}</span>
           </div>
           <div class="fb-row">
-            <input type="search" id="searchInput" class="fb-search" placeholder="Search client # or coach…" value="${escapeHtml(currentSearch)}"/>
+            <input type="search" id="searchInput" class="fb-search" placeholder="Search client #, note # or coach…" value="${escapeHtml(currentSearch)}"/>
+            <input type="search" id="noteNumInput" class="fb-search fb-note" placeholder="Note #" title="Go straight to one note, in any tab" value="${escapeHtml(currentNoteNumber)}"/>
             <select class="range-select" id="flagFilterSelect" title="Show one kind of flag">
               <option value="all">All flag types</option>
               <option value="risk">Potential risk</option>
@@ -1132,6 +1568,14 @@ function renderShell(loading) {
     searchEl.oninput = function(){
       clearTimeout(searchTimer);
       searchTimer = setTimeout(function(){ currentSearch = searchEl.value.trim().toLowerCase(); listLimit = LIST_PAGE_SIZE; renderNotesList(); }, 200);
+    };
+  }
+  var noteNumEl = document.getElementById('noteNumInput');
+  if (noteNumEl) {
+    var noteNumTimer = null;
+    noteNumEl.oninput = function(){
+      clearTimeout(noteNumTimer);
+      noteNumTimer = setTimeout(function(){ currentNoteNumber = noteNumEl.value.trim(); listLimit = LIST_PAGE_SIZE; renderNotesList(); }, 200);
     };
   }
   var moreBtnEl = document.getElementById('moreFiltersBtn');
@@ -1342,12 +1786,14 @@ function renderNotesList() {
     tab.classList.toggle('active', tab.getAttribute('data-esc') === currentEscFilter);
   });
 
+  if (currentNoteNumber) { renderNoteNumberLookup(); return; }
+
   var filtered = allNotes.filter(function(n){
     if (currentProviderFilter !== 'all' && String(n.provider_email || '').toLowerCase() !== currentProviderFilter) return false;
     if (currentManagerFilter !== 'all' && managerFor(n.provider_email) !== currentManagerFilter) return false;
     if (!matchesFlagFilter(n)) return false;
     if (currentSearch) {
-      var hay = (String(n.client_number || '') + ' ' + String(n.provider_email || '') + ' ' + coachName(n.provider_email)).toLowerCase();
+      var hay = (String(n.client_number || '') + ' ' + String(n.provider_email || '') + ' ' + coachName(n.provider_email) + ' #' + noteNumber(n) + ' ' + noteNumber(n)).toLowerCase();
       if (hay.indexOf(currentSearch) < 0) return false;
     }
     if (currentMode === 'team') return true; // Team Notes: every note in scope
@@ -1404,6 +1850,16 @@ function renderNotesList() {
       var rep = g.filter(function(n){ return noteSimilarity[n.id] && noteSimilarity[n.id].length; }).length;
       var open = !!expandedGroups[k];
       var allSel = g.every(function(n){ return selectedIds[n.id]; });
+      // Most common documentation themes for this coach, so the reason shows without opening.
+      var themeCount = {};
+      g.forEach(function(n){
+        if (!isDocQualityFlag(n)) return;
+        var seen = {};
+        countedIssues(n).forEach(function(i){ seen[issueTheme(i)] = true; });
+        Object.keys(seen).forEach(function(t){ themeCount[t] = (themeCount[t] || 0) + 1; });
+      });
+      var topT = topThemes(themeCount, 3);
+      var aiOnlyN = g.filter(function(n){ return n.ai_concern_flagged && !n.concern_flagged; }).length;
       html += '<div class="cg' + (open ? ' open' : '') + '">'
         + '<div class="cg-head" data-group="' + escapeHtml(k) + '">'
         + '<input type="checkbox" class="cg-check" data-group="' + escapeHtml(k) + '" title="Select all of this coach\u2019s notes"' + (allSel ? ' checked' : '') + '/>'
@@ -1412,6 +1868,10 @@ function renderNotesList() {
         + (risk ? '<span class="why-chip why-risk">' + risk + ' risk</span>' : '')
         + (docs ? '<span class="why-chip why-warn">' + docs + ' documentation</span>' : '')
         + (rep ? '<span class="why-chip why-warn">' + rep + ' repetitive</span>' : '')
+        + ((topT.length || aiOnlyN) ? '<div class="cg-themes">'
+          + (aiOnlyN ? aiOnlyN + ' risk not self-reported' + (topT.length ? ' · ' : '') : '')
+          + (topT.length ? 'Most common: ' + topT.map(function(t){ return escapeHtml(COACHING_THEMES[t]) + ' (' + themeCount[t] + ')'; }).join(', ') : '')
+          + '</div>' : '')
         + '</div>'
         + '<div class="cg-count">' + g.length + ' note' + (g.length === 1 ? '' : 's') + ' <span class="cg-caret">' + (open ? '\u25B4' : '\u25BE') + '</span></div>'
         + '</div>'
@@ -1448,6 +1908,26 @@ function renderNotesList() {
     c.onchange = function(){ var id = c.getAttribute('data-id'); if (c.checked) selectedIds[id] = true; else delete selectedIds[id]; updateBulkBar(); };
   });
   updateBulkBar();
+  bindCardActions(filtered);
+}
+
+// Note # box: one note, whatever tab or filter it would normally sit under.
+function renderNoteNumberLookup() {
+  var q = currentNoteNumber;
+  var hits = allNotes.filter(function(n){ return matchesNoteNumber(n, q); });
+  var listEl = document.getElementById('notesList');
+  var countEl = document.getElementById('listCount');
+  if (countEl) countEl.textContent = hits.length ? (hits.length + ' note' + (hits.length === 1 ? '' : 's') + ' matching note # ' + q + ' (all tabs and filters)') : '';
+  updateBulkBar();
+  if (!hits.length) {
+    listEl.innerHTML = '<div class="empty-state"><p>No note # ' + escapeHtml(q) + ' in the notes loaded. Only notes in the date window are loaded, so try setting the window to All time under Filters.</p></div>';
+    return;
+  }
+  listEl.innerHTML = hits.slice(0, LIST_PAGE_SIZE).map(renderNoteCard).join('');
+  bindCardActions(hits.slice(0, LIST_PAGE_SIZE));
+}
+
+function bindCardActions(filtered) {
   filtered.forEach(function(note){
     var approveBtn = document.getElementById('approveBtn_' + note.id);
     if (approveBtn) approveBtn.onclick = function(){ resolveNote(note.id, 'approved'); };
@@ -1853,6 +2333,7 @@ function updateScanStatus() {
   var html = '';
   if (autoScanError) html = 'Grading paused: ' + escapeHtml(autoScanError);
   else if (awaiting) html = 'Grading in progress: ' + (inView - awaiting).toLocaleString() + ' of ' + inView.toLocaleString() + ' notes checked. New grades appear automatically every few minutes.';
+  if (releaseGate.active && releaseGate.hidden) html += (html ? ' ' : '') + releaseGate.hidden.toLocaleString() + ' note' + (releaseGate.hidden === 1 ? '' : 's') + ' not yet released for review in Pimsy ' + (releaseGate.hidden === 1 ? 'is' : 'are') + ' hidden.';
   if (autoScanNewlyFlagged) html += (html ? ' ' : '') + '<a href="#" id="showNewlyFlagged">' + autoScanNewlyFlagged + ' newly flagged \u2014 update list</a>';
   el.innerHTML = html;
   el.style.display = html ? '' : 'none';
@@ -1863,7 +2344,7 @@ function updateScanStatus() {
 function emailProvider(note) {
   var msgEl = document.getElementById('emailMsg_' + note.id);
   var msg = msgEl ? msgEl.value.trim() : '';
-  var subject = 'Follow-up needed: ' + (note.client_number || 'note') + ' (' + (note.program || '') + ')';
+  var subject = 'Follow-up needed: ' + (note.client_number || 'note') + ', note #' + noteNumberLabel(note) + ' (' + (note.program || '') + ')';
   var flagParts = [];
   if (note.concern_flagged) flagParts.push('a self-reported concern flag');
   if (note.itp_flagged) flagParts.push('an ITP flag');
@@ -1900,14 +2381,14 @@ function emailProvider(note) {
 function flagSummary(note) {
   var out = [];
   var sim = noteSimilarity[note.id] || [];
-  if (note.ai_concern_flagged && !note.concern_flagged) out.push({ t: '⚠ Possible risk, not reported by coach', c: 'risk' });
+  if (note.ai_concern_flagged && !note.concern_flagged) out.push({ t: isHistoryOnly(note) ? '⚠ Possible risk, not reported by coach (history only)' : '⚠ Possible risk, not reported by coach', c: 'risk' });
   if (note.concern_flagged) out.push({ t: 'Concern reported by coach', c: 'risk' });
   if (isUnknownAuthor(note)) out.push({ t: 'Unknown author', c: 'risk' });
   if (sim.some(function(x){ return x.crossClient; })) out.push({ t: 'Matches another client’s note', c: 'risk' });
   if (sim.some(function(x){ return !x.crossClient; })) out.push({ t: 'Repeats an earlier note', c: 'warn' });
   if (isDocQualityFlag(note)) {
     var themes = {};
-    (note.compliance_issues || []).forEach(function(i){ var m = String(i).match(/^\s*\[([^\]]+)\]/); if (m) themes[m[1]] = true; });
+    countedIssues(note).forEach(function(i){ var m = String(i).match(/^\s*\[([^\]]+)\]/); if (m) themes[m[1]] = true; });
     var t = Object.keys(themes);
     out.push({ t: note.compliance_grade + (t.length ? (': ' + t.join(', ')) : ''), c: note.compliance_grade === 'Non-Compliant' ? 'risk' : 'warn' });
   }
@@ -1947,16 +2428,11 @@ function renderNoteCard(note) {
   var promptsHtml = prompts.length
     ? '<div class="nc-section"><div class="nc-label">What to look at</div><ul class="nc-list">' + prompts.map(function(p){ return '<li class="rp-' + p.level + '">' + escapeHtml(p.text) + '</li>'; }).join('') + '</ul></div>'
     : '';
-  var issuesHtml = (note.compliance_issues && note.compliance_issues.length)
-    ? '<div class="nc-section"><div class="nc-label">Documentation issues' + (note.compliance_score != null ? ' <span class="nc-score">score ' + escapeHtml(String(note.compliance_score)) + '/100</span>' : '') + '</div><ul class="nc-list">'
-      + note.compliance_issues.map(function(i){ var tag = issueTag(i); return '<li>' + (tag ? '<b>' + escapeHtml(tag) + ':</b> ' : '') + escapeHtml(stripIssueTag(i)) + ((provNote && isGoalLinkIssue(i)) ? ' <i>(expected on a provisional chart)</i>' : '') + '</li>'; }).join('') + '</ul></div>'
-    : '';
-  var concernHtml = (note.concern_type && note.concern_type.length)
-    ? '<div class="nc-section"><div class="nc-label">Concern type</div><div class="nc-plain">' + note.concern_type.map(escapeHtml).join(', ') + '</div></div>' : '';
-  var simHtml = simMatches.length
-    ? '<div class="nc-section"><div class="nc-label">Similar notes</div><ul class="nc-list">' + simMatches.slice().sort(function(a, b){ return b.sim - a.sim; }).slice(0, 3).map(function(x){
-        return '<li>' + Math.round(x.sim * 100) + '% match with ' + (x.crossClient ? ('client ' + escapeHtml(x.client || '?') + '’s note') : 'this client’s note') + ' from ' + (x.date ? new Date(x.date + 'T00:00:00').toLocaleDateString() : '?') + '</li>';
-      }).join('') + '</ul></div>' : '';
+  // "Why it flagged": the sentences behind each flag, shown on the card itself
+  // (12/1/26). Replaces the old Documentation issues / Similar notes lists.
+  var ev = flagEvidence(note);
+  var gradeLine = note.compliance_grade ? (note.compliance_grade + (note.compliance_score != null ? ' · ' + note.compliance_score + '/100' : '')) : '';
+  var evHtml = evidenceHtml(ev, gradeLine);
 
   // Escalation / review history, shown in the details panel.
   var history = [];
@@ -1972,9 +2448,9 @@ function renderNoteCard(note) {
   var noteTextHtml = hasNoteText
     ? '<div class="nc-section"><div class="nc-label">Note</div>'
       + (missing.length ? '<p class="partial-note-text">' + missing.join(' and ') + ' did not save — check the source note in Pimsy.</p>' : '')
-      + '<div class="nc-note"><div class="nc-note-h">Description</div><p>' + escapeHtml(note.description_text || '—') + '</p>'
-      + '<div class="nc-note-h">Assessment</div><p>' + escapeHtml(note.assessment_text || '—') + '</p>'
-      + '<div class="nc-note-h">Plan</div><p>' + escapeHtml(note.plan_text || '—') + '</p></div></div>'
+      + '<div class="nc-note"><div class="nc-note-h">Description</div><p>' + (note.description_text ? highlightSection(note.description_text, 'Description', ev.marks) : '—') + '</p>'
+      + '<div class="nc-note-h">Assessment</div><p>' + (note.assessment_text ? highlightSection(note.assessment_text, 'Assessment', ev.marks) : '—') + '</p>'
+      + '<div class="nc-note-h">Plan</div><p>' + (note.plan_text ? highlightSection(note.plan_text, 'Plan', ev.marks) : '—') + '</p></div></div>'
     : '<div class="nc-section"><p class="no-note-text">No note text was saved for this entry — review the source note in Pimsy.</p></div>';
   var emailHtml = note.provider_email
     ? '<div class="nc-section"><div class="nc-label">Message the coach (optional)</div><textarea class="nc-textarea" id="emailMsg_' + note.id + '" placeholder="e.g. Can you take another look at the Plan section?"></textarea>'
@@ -2002,15 +2478,17 @@ function renderNoteCard(note) {
       <div class="nc-head">
         ${(!note.reviewed && currentMode === 'flagged') ? '<input type="checkbox" class="nc-check" data-id="' + escapeHtml(String(note.id)) + '"' + (selectedIds[note.id] ? ' checked' : '') + ' title="Select for bulk approve"/>' : ''}
         <div class="nc-main">
-          <div class="nc-title"><span class="client">${escapeHtml(note.client_number || 'No client #')}</span><span class="nc-dot">·</span>${escapeHtml(note.program || '—')}<span class="nc-dot">·</span>${dateStr}${note.created_at ? '<span class="nc-dot">·</span><span title="Released for review (submitted)">Released ' + new Date(note.created_at).toLocaleDateString() + '</span>' : ''}</div>
+          <div class="nc-title"><span class="client">${escapeHtml(note.client_number || 'No client #')}</span><span class="nc-dot">·</span><span class="nc-num" title="Note number${note.pimsy_note_number ? ' (Pimsy)' : ''}">Note #${escapeHtml(noteNumberLabel(note))}</span><span class="nc-dot">·</span>${escapeHtml(note.program || '—')}<span class="nc-dot">·</span>${dateStr}${note.created_at ? '<span class="nc-dot">·</span><span title="Released for review (submitted)">Released ' + new Date(note.created_at).toLocaleDateString() + '</span>' : ''}</div>
+          ${note._copies ? '<div class="nc-sub" title="The DAP note tool saves a copy every time Generate is clicked">Generated ' + (note._copies + 1) + ' times for this client and date. Showing the latest.</div>' : ''}
           <div class="nc-sub"><span title="${escapeHtml(note.provider_email || '')}">${escapeHtml(coachName(note.provider_email))}</span>${note.provider_email ? ' · ' + escapeHtml(managerFor(note.provider_email)) : ''}</div>
         </div>
         <div class="nc-status">${status.join('')}</div>
       </div>
       ${whyHtml}
+      ${evHtml}
       <div class="nc-actions">${acts}</div>
       <div class="note-content nc-details" id="noteContent_${note.id}" style="display:none;">
-        ${promptsHtml}${issuesHtml}${concernHtml}${simHtml}${historyHtml}${noteTextHtml}${emailHtml}
+        ${promptsHtml}${historyHtml}${noteTextHtml}${emailHtml}
       </div>
     </div>
   `;
@@ -2236,7 +2714,9 @@ async function loadCaseloadPatterns() {
     container.innerHTML = '<div class="empty-state"><p>Error loading notes: ' + escapeHtml(notesErr.message) + '</p></div>';
     return;
   }
-  notes = notes || [];
+  notes = releasedOnly(collapseRegenerated(notes || [])).rows;
+  patternNotesById = {};
+  notes.forEach(function(n){ patternNotesById[String(n.id)] = n; });
 
   var { data: acks, error: acksErr } = await sb.from('client_pattern_acks').select('*');
   if (acksErr) {
@@ -2313,8 +2793,44 @@ function renderCaseloadPatterns(results, withoutClientNumber) {
   });
 }
 
+// The notes behind a pattern, in a dropdown on the card (12/1/26), so a
+// manager can see what each session said without going to find the notes.
+var patternNotesById = {};
+function patternNotesHtml(r) {
+  var notes = (r.noteIds || []).map(function(id){ return patternNotesById[String(id)]; }).filter(Boolean)
+    .sort(function(a, b){ return String(a.session_date || '').localeCompare(String(b.session_date || '')); });
+  if (!notes.length) return '';
+  var items = notes.map(function(n){
+    var date = n.session_date ? new Date(n.session_date + 'T00:00:00').toLocaleDateString() : '?';
+    var facts = [];
+    var chips = n.presentation || [];
+    if (chips.length) facts.push('<span class="pn-k">Presentation</span> ' + chips.map(function(c){ return '<span class="pn-chip' + (NEGATIVE_PRESENTATION.indexOf(c) > -1 ? ' bad' : '') + '">' + escapeHtml(c) + '</span>'; }).join(' '));
+    if (n.goal_progress_status) {
+      var gs = String(n.goal_progress_status), setback = /setback|difficulty/i.test(gs);
+      facts.push('<span class="pn-k">Goal progress</span> ' + (setback ? '<span class="pn-chip warn">' + escapeHtml(gs) + '</span>' : escapeHtml(gs)));
+    }
+    if (n.stage_of_change) facts.push('<span class="pn-k">Stage</span> ' + escapeHtml(n.stage_of_change));
+    if (n.concern_flagged) facts.push('<span class="pn-chip bad">Concern reported' + ((n.concern_type && n.concern_type.length) ? ': ' + escapeHtml(n.concern_type.join(', ')) : '') + '</span>');
+    if (n.ai_concern_flagged && !n.concern_flagged) facts.push('<span class="pn-chip bad">Possible risk, not reported by coach</span>');
+    if (n.itp_flagged) facts.push('<span class="pn-chip">ITP update flagged</span>');
+    if (n.escalated) facts.push('<span class="pn-chip">Escalated to Clinical Director</span>');
+    var sentences = noteSentences(n);
+    var risk = (n.concern_flagged || n.ai_concern_flagged) ? riskEvidence(n, sentences) : [];
+    var marks = risk.map(function(h){ return { section: h.section, text: h.text }; });
+    var riskHtml = risk.slice(0, 3).map(function(h){ return '<div class="ev-quote"><span class="ev-sec">' + escapeHtml(h.section) + '</span>' + h.html + (h.tag === 'past' ? ' <span class="ev-tag ev-tag-past">past / history</span>' : '') + '</div>'; }).join('');
+    var text = noteSections(n).map(function(sec){ return '<div class="nc-note-h">' + sec[0] + '</div><p>' + highlightSection(sec[1], sec[0], marks) + '</p>'; }).join('');
+    return '<div class="pn-item">'
+      + '<div class="pn-head"><b>Note #' + escapeHtml(noteNumberLabel(n)) + '</b> · ' + date + ' · ' + escapeHtml(coachName(n.provider_email)) + '</div>'
+      + (facts.length ? '<div class="pn-facts">' + facts.join('<span class="pn-sep"></span>') + '</div>' : '')
+      + riskHtml
+      + (text ? '<details class="pn-text"><summary>Read the note</summary><div class="nc-note">' + text + '</div></details>' : '<div class="ev-sub">No note text was saved. Check the note in Pimsy.</div>')
+      + '</div>';
+  }).join('');
+  return '<details class="pattern-notes"><summary>Show the ' + notes.length + ' note' + (notes.length === 1 ? '' : 's') + ' behind this</summary>' + items + '</details>';
+}
+
 function renderPatternCard(r) {
-  var evidenceHtml = '<ul>' + r.evidence.map(function(e){ return '<li>' + escapeHtml(e) + '</li>'; }).join('') + '</ul>';
+  var evidenceHtml = '<ul>' + r.evidence.map(function(e){ return '<li>' + escapeHtml(e) + '</li>'; }).join('') + '</ul>' + patternNotesHtml(r);
   var safeId = 'ackBtn_' + r.pattern_type + '_' + r.client_number;
   return `
     <div class="pattern-card ${r.pattern_type}">
@@ -2493,7 +3009,7 @@ function computeProviderScorecard(notes, simMap) {
     if (n.compliance_grade) p.graded++;
     if (flags.indexOf('doc_quality') >= 0) {
       p.docFlag++;
-      var issues = n.compliance_issues || [];
+      var issues = countedIssues(n);
       if (!issues.length) p.themes.other = (p.themes.other || 0) + 1;
       // Count each theme once per note so one long issue list doesn't dominate.
       var seen = {};
@@ -2624,6 +3140,8 @@ function renderFlagExplainerHtml() {
         <li><strong>Possible copy-paste</strong> &mdash; the same match, but against a note for a <em>different client</em>.</li>
         <li><strong>Safety concern not self-reported</strong> &mdash; the AI scan found a possible risk in the narrative but the coach didn't toggle the concern flag.</li>
       </ul>
+      <p><strong>Documentation issues that don't apply</strong> are shown on the note but not counted:</p>
+      <ul>${NOT_COUNTED_RULES.map(function(r){ return '<li>' + escapeHtml(r.reason) + '</li>'; }).join('')}</ul>
       <p><strong>Not counted as flags:</strong> self-reported concerns and ITP-update flags. Those mean the coach is doing their job; they're shown in the Self-Rep. / ITP columns and the Safety Trend tab.</p>
       <p><strong>Red row (coaching indicator)</strong> &mdash; any one of: ${pct(COACHING.docRate)}+ of graded notes need improvement (min ${COACHING.minGraded} graded); ${pct(COACHING.repeatRate)}+ of notes repetitive; ${COACHING.aiOnlyMin}+ safety concerns not self-reported; or ${COACHING.crossClientMin}+ possible copy-paste between clients. All but copy-paste need ${COACHING.minNotes}+ notes, since small counts produce noisy rates. The reason is listed under the coach's name.</p>
       <p><strong>Team pattern</strong> &mdash; the same theme shows up 2+ times for each of at least 2 coaches, covering ${pct(COACHING.teamShare)}+ of that manager's team. That usually points at team training or manager support, not one person.</p>
