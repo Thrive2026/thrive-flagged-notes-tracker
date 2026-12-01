@@ -130,3 +130,78 @@ Tested against a local Postgres copy of the schema, not your live database.
 
 
 
+## Manager feedback pass (12/1/26)
+
+### Why it flagged (on every card)
+Each flagged card shows the sentences behind each flag, without opening the note:
+- **Risk**: sentences with risk words. Sentences about the past ("years ago", "no longer", "history") get a *past / history* tag. If the safety scan flagged a note and there are no risk words, the card shows the setting words it may have reacted to (hospital, inpatient, ER). That tests Debra's "flagged as risk because it happened in a hospital" report.
+- **Repetitive / copy-paste**: the sentences that also appear in the other note, with that note's number.
+- **Documentation**: the words the grader quoted. Issues about something missing say so. Otherwise the closest sentence, labeled *best guess*.
+- The same sentences are highlighted in the full note under **Review note**.
+- Coach rows in the Review Queue now show the most common documentation themes and how many risk flags weren't self-reported.
+
+This is keyword matching in the page, not a second AI read. It points the reviewer at the text, and the reviewer decides.
+
+### Caseload Patterns
+Each pattern card has **Show the notes behind this**: note #, date, coach, presentation, goal progress, stage, any concern, the risk sentences, and the full note text.
+
+### Note numbers
+Every card shows **Note #**. There's a **Note #** box next to search that finds one note in any tab, ignoring the other filters. The main search box matches note numbers too.
+The number shown is `pimsy_note_number` when that column is filled. Until then, it's the tracker's own record id, which **won't match Pimsy's note number**.
+
+### Not counted (Debra West's BH Linkage feedback)
+Documentation issues that don't apply to a note stay visible on the card (struck through, with the reason) but no longer put a note in Needs Review or count on the Coaching scorecard. The rules are `NOT_COUNTED_RULES` in `index.html`, and the "How flags work" explainer lists them:
+- Linkage notes: goal link / ITP / treatment plan issues (Linkage peers have no treatment plan).
+- U1: "no progress from previous engagement" issues.
+- U4–U9 and referral notes: every issue except Scope (they record an outcome, not a conversation).
+- Scope, any program: referrals, resources and the Buckeye CM; explaining treatment or recovery options; stage of change with an observed example; "Peer presents as…"; recording what the peer shared about their own history (not when the issue mentions an assessment or screening).
+
+Linkage = `note_type` isn't `standard`, or the program name contains "Linkage". The U-code comes from `linkage_code`, which the DAP note tool saves (U1–U9, or G for a resource referral, which counts as a referral note).
+
+The rules match the grader's wording, so they're approximate. They're there to clear the backlog that's already graded. The real fix is the rubric (below).
+
+**Needs Brandon's sign-off:** these are documentation-policy calls, not something the tool should decide on its own. Confirm each rule (with Muneera for the scope ones) before telling managers it's live.
+
+### Released for review only
+The tracker hides notes that haven't been released for review in Pimsy, once the release date exists. Notes someone already acted on (reviewed, escalated, referred) always stay. The scan line says how many are hidden. Nothing is hidden until at least one note has the date, so adding the columns early is safe.
+
+```sql
+alter table dap_note_analytics
+  add column if not exists pimsy_note_number text,
+  add column if not exists pimsy_released_at timestamptz;
+```
+
+**Still to build:** something has to fill these two columns. The Data & Staff Hub's Pimsy Notes upload already reads the export, so it's the natural place: match each Pimsy row to its `dap_note_analytics` row (client # digits + service date + provider email) and write the note number and released date. Send that file and it can be added.
+When that's live, run this once so the notes already in the tracker don't disappear:
+
+```sql
+-- Only after the Pimsy upload is filling pimsy_released_at.
+update dap_note_analytics set pimsy_released_at = created_at
+where pimsy_released_at is null and created_at < now();
+```
+
+The `grade-notes` function should also skip notes with no `pimsy_released_at`, so it isn't paying to grade drafts.
+
+### Grader rubric changes (edge/grade-notes/index.ts)
+Not in this repo pass. Add to the rubric prompt:
+
+1. **Quote the note.** End every issue with the exact words from the note in double quotes, e.g. `[Scope] Uses clinical staging language — "peer is in the contemplation stage"`. For something missing, end with `— (missing)`. The tracker finds the quoted words and highlights them.
+2. **BH Linkage notes have no treatment plan.** Never raise Goal Link or "not tied to a treatment goal" on a Linkage note.
+3. **U1 is the first engagement.** Don't ask for progress since an earlier contact.
+4. **U4–U9 and referral notes document an outcome**: attendance with the provider, or the referral or resource the peer was linked to. Grade only whether the outcome is stated clearly (what, who, when). Don't ask for conversation content. The conversation was documented in the earlier note.
+5. **These are PRS functions, not scope issues** (DBH, SAMHSA): explaining treatment and recovery options; linking to referrals and resources; connecting peers with their Buckeye case manager; naming a stage of change with the observed example (DBH PRS 40-hour training); "Peer presents as…" from the checkbox fields; recording what the peer shared about their own history, including past suicide attempts.
+
+### Safety scan (separate, at note submission, Thrive-Tools)
+Debra's "risk because it was in a hospital" and "past thoughts of harm" flags come from the submission-time safety scan, not this page or `grade-notes`. Suggested change, for Brandon and Muneera to decide: a hospital setting on its own isn't a risk indicator. Keep flagging past ideation, but store a short reason and a past/current label (e.g. `ai_concern_reason`). The tracker shows any `ai_concern_*` text column on the card automatically.
+
+### Regenerated notes and the safety scan (12/1/26, after reading dap-note.html)
+- **One note per Generate click.** The DAP note tool saves a row every time a coach clicks Generate, so a regenerated note showed up two or three times in Needs Review, and in Caseload Patterns, where one session could count as "3 of the last 3 sessions". The tracker now treats rows with the same coach, client, service date and note type as one note, keeps the latest, and says "Generated N times" on the card. Copies someone already acted on are kept. Edge case: two separate sessions with the same client on the same day would fold together. The card line makes that visible.
+- **Safety scan categories** (`other_flags`, e.g. Safety-SI) now show on the card under "Why it flagged". Notes the scan marks `History-Only` say "history only" on the chip.
+
+### DAP note tool changes (Thrive-Tools, dap-note.html, same day)
+- U4–U9 and G-code notes are written as short, factual outcome notes. No added conversation, presentation, feelings or recovery language, and no treatment plan mentions.
+- Member Response is required for U3 only, optional for U4/U6/U8/G, and hidden for U5/U7/U9 (provider attestations).
+- U4 final note: "Assessment of Progress" no longer asks about treatment plan goals.
+- QA checks: lower length minimums for outcome notes, no "recovery language" check on them, and a new check that flags added conversation or presentation.
+- Safety scan: a hospital, ED or inpatient setting alone is no longer a flag. Clearly historical, resolved mentions are still flagged, but tagged `History-Only` so reviewers can clear them quickly.
+
