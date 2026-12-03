@@ -205,3 +205,15 @@ Debra's "risk because it was in a hospital" and "past thoughts of harm" flags co
 - QA checks: lower length minimums for outcome notes, no "recovery language" check on them, and a new check that flags added conversation or presentation.
 - Safety scan: a hospital, ED or inpatient setting alone is no longer a flag. Clearly historical, resolved mentions are still flagged, but tagged `History-Only` so reviewers can clear them quickly.
 
+### Start date: notes submitted on or after 11/23/26 (12/1/26, director's request)
+`TRACKER_START` in `index.html` (`'2026-11-23'`). Notes submitted before it are archived:
+- **Not counted:** Needs Review, All Flagged, the risk count, grading progress, and the Leadership Dashboard's Safety Trend, Compliance and Provider Coaching (the manager and coach data points).
+- **Archive tab:** every pre-11/23 note lives there and nowhere else. It isn't in Review Queue, Escalated to Me, any queue tab or Team Notes. The Archive tab shows how many old escalations or UR referrals are still open, and the action buttons still work there if someone wants to close them out. The Note # box still finds archived notes, with a "Before 11/23/26" badge.
+- The date window under Filters still applies, so set it to All time to see older archived notes.
+- **Unchanged:** Escalations and Utilization keep their full windows.
+- **Caseload Patterns** still reads full client history, but only shows a pattern that includes a note from 11/23 on.
+
+"Submitted" = `created_at` (local date), falling back to the service date. To move the start date, change `TRACKER_START` and `TRACKER_START_LABEL`.
+
+**Grading cost:** the `grade-notes` function should skip notes created before 11/23/26, and the "Grade oldest 25 now" button now only spends money on archived notes. Add a `created_at >= '2026-11-23'` filter to the function's ungraded-notes query.
+
