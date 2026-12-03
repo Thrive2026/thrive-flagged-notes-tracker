@@ -564,7 +564,7 @@ function matchesEscFilter(n) {
   return escalatedToMe(n);
 }
 function openEscalationsToMeCount() {
-  return allNotes.filter(function(n){ return escalatedToMe(n) && !n.director_escalated_ack; }).length;
+  return allNotes.filter(function(n){ return !isHistorical(n) && escalatedToMe(n) && !n.director_escalated_ack; }).length;
 }
 
 function managerFor(email) {
@@ -1221,7 +1221,32 @@ function isAwaitingScan(n) {
   return !n.compliance_grade && !n.compliance_graded_at && !noteHasAnyFlag(n);
 }
 function noteNeedsReview(n) {
-  return !n.reviewed && noteHasAnyFlag(n);
+  return !n.reviewed && !isHistorical(n) && noteHasAnyFlag(n);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// TRACKER START DATE (12/1/26, director's request)
+// Only notes submitted on or after TRACKER_START count: Needs Review, All
+// Flagged, the risk count, grading progress, and the Leadership Dashboard's
+// Safety Trend, Compliance and Provider Coaching numbers. Older notes are
+// archived: still viewable in Team Notes and by Note #, marked "Before 11/23",
+// but they never ask for review or count against a coach or manager.
+// Notes already sent back, escalated or referred stay in those queues, since
+// that's work someone started. Caseload Patterns still reads a client's full
+// history to spot a trend, but only shows a pattern when at least one of its
+// notes is on or after the start date.
+// "Submitted" = created_at (when the note was saved/released), in the
+// reviewer's local time; falls back to the service date if there's no created_at.
+// ══════════════════════════════════════════════════════════════════
+var TRACKER_START = '2026-11-23';
+var TRACKER_START_LABEL = '11/23/26';
+function noteSubmittedDay(n) {
+  if (n.created_at) { var d = new Date(n.created_at); if (!isNaN(d)) return d.toLocaleDateString('en-CA'); }
+  return String(n.session_date || '').slice(0, 10);
+}
+function isHistorical(n) {
+  var d = noteSubmittedDay(n);
+  return !!d && d < TRACKER_START;
 }
 // Lower = more urgent. Risk first, then integrity, then documentation, then ITP.
 function notePriority(n) {
@@ -1469,6 +1494,7 @@ function renderShell(loading) {
         ${currentReviewer.isDirector ? '<div class="mode-tab" data-mode="escalated" title="Notes escalated to you">Escalated to Me<span id="escTabCount"></span></div>' : ''}
         <div class="mode-tab" data-mode="team" title="Every note from your coaches, flagged or routine">${currentReviewer.isDirector ? 'All Team Notes' : 'Team Notes'}</div>
         <div class="mode-tab" data-mode="patterns">Caseload Patterns</div>
+        <div class="mode-tab" data-mode="archive" title="Notes submitted before ${TRACKER_START_LABEL}. Not counted anywhere.">Archive</div>
         <div class="mode-tab" data-mode="leadership">Leadership Dashboard</div>
       </div>
 
@@ -1606,7 +1632,7 @@ function renderShell(loading) {
     tab.onclick = function(){
       var m = tab.getAttribute('data-mode');
       switchMode(m);
-      if (m === 'team' || m === 'flagged' || m === 'escalated') refreshNotesView();
+      if (m === 'team' || m === 'flagged' || m === 'escalated' || m === 'archive') refreshNotesView();
     };
   });
   switchMode(currentMode);
@@ -1686,6 +1712,7 @@ function drillIntoProvider(email) {
 
 function queueCount(q) {
   return allNotes.filter(function(n){
+    if (isHistorical(n)) return false; // archived notes live in the Archive tab
     if (q === 'unreviewed') return noteNeedsReview(n);
     if (q === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
     if (q === 'director_escalated') return n.director_escalated && !n.director_escalated_ack;
@@ -1707,7 +1734,7 @@ function kpiRowHtml() {
     var c = queueCount(el.getAttribute('data-q'));
     el.textContent = c ? ' ' + c : '';
   });
-  var risk = count(function(n){ return !n.reviewed && (n.concern_flagged || n.ai_concern_flagged); });
+  var risk = count(function(n){ return !n.reviewed && !isHistorical(n) && (n.concern_flagged || n.ai_concern_flagged); });
   if (currentMode === 'escalated') {
     var orgWide = currentReviewer && currentReviewer.role === 'org_wide';
     return '<div class="kpi-row kpi-compact">'
@@ -1715,11 +1742,20 @@ function kpiRowHtml() {
       + (orgWide ? '<div class="kpi esc"><div class="lbl">Clinical Director / UR open</div><div class="val">' + count(function(n){ return n.escalated && !n.resolved; }) + ' / ' + count(function(n){ return n.ur_referred && !n.ur_resolved; }) + '</div></div>' : '')
       + '</div>';
   }
+  if (currentMode === 'archive') {
+    var arch = allNotes.filter(isHistorical);
+    var openWork = arch.filter(function(n){ return (n.director_escalated && !n.director_escalated_ack) || (n.escalated && !n.resolved) || (n.ur_referred && !n.ur_resolved); }).length;
+    return '<div class="kpi-row kpi-compact">'
+      + '<div class="kpi"><div class="lbl">Archived notes loaded (before ' + TRACKER_START_LABEL + ')</div><div class="val">' + arch.length.toLocaleString() + '</div></div>'
+      + '<div class="kpi esc"><div class="lbl">Escalations / UR still open</div><div class="val">' + openWork + '</div></div>'
+      + '</div>';
+  }
   if (currentMode === 'team') {
     var providers = {};
-    allNotes.forEach(function(n){ if (n.provider_email) providers[n.provider_email.toLowerCase()] = true; });
+    var teamCurrent = allNotes.filter(function(n){ return !isHistorical(n); });
+    teamCurrent.forEach(function(n){ if (n.provider_email) providers[n.provider_email.toLowerCase()] = true; });
     return '<div class="kpi-row kpi-compact">'
-      + '<div class="kpi"><div class="lbl">Notes in view</div><div class="val">' + allNotes.length.toLocaleString() + '</div></div>'
+      + '<div class="kpi"><div class="lbl">Notes since ' + TRACKER_START_LABEL + '</div><div class="val">' + teamCurrent.length.toLocaleString() + '</div></div>'
       + '<div class="kpi"><div class="lbl">Coaches</div><div class="val">' + Object.keys(providers).length + '</div></div>'
       + '<div class="kpi bad"><div class="lbl">Need review</div><div class="val">' + needs + '</div></div>'
       + '</div>';
@@ -1740,7 +1776,7 @@ function refreshNotesView() {
   updateScanStatus();
 }
 
-var currentMode = 'flagged'; // flagged | escalated | team | patterns | leadership
+var currentMode = 'flagged'; // flagged | escalated | team | archive | patterns | leadership
 var LIST_PAGE_SIZE = 100;
 var listLimit = LIST_PAGE_SIZE;
 var patternsLoaded = false;
@@ -1755,14 +1791,19 @@ function switchMode(mode) {
   var patternsEl = document.getElementById('patternsMode');
   var leadershipEl = document.getElementById('leadershipMode');
   if (!notesEl || !patternsEl || !leadershipEl) return;
-  var isNotesView = (mode === 'team' || mode === 'flagged' || mode === 'escalated');
+  var isNotesView = (mode === 'team' || mode === 'flagged' || mode === 'escalated' || mode === 'archive');
   var et = document.getElementById('escTabs');
   if (et) et.style.display = (mode === 'escalated') ? '' : 'none';
   notesEl.style.display = isNotesView ? 'block' : 'none';
   var qt = document.getElementById('queueTabs');
   if (qt) qt.style.display = (mode === 'flagged') ? '' : 'none';
   var tl = document.getElementById('teamViewLabel');
-  if (tl) tl.style.display = (mode === 'team') ? '' : 'none';
+  if (tl) {
+    tl.style.display = (mode === 'team' || mode === 'archive') ? '' : 'none';
+    tl.textContent = (mode === 'archive')
+      ? 'Archived: submitted before ' + TRACKER_START_LABEL + '. Not in any queue or count. Set the date window under Filters to All time to see older ones.'
+      : (currentReviewer.isDirector ? 'All notes across your teams since ' + TRACKER_START_LABEL : 'All notes from your team since ' + TRACKER_START_LABEL);
+  }
   if (isNotesView) listLimit = LIST_PAGE_SIZE;
   var gw = document.getElementById('groupToggleWrap');
   if (gw) gw.style.display = (mode === 'flagged') ? '' : 'none';
@@ -1796,9 +1837,13 @@ function renderNotesList() {
       var hay = (String(n.client_number || '') + ' ' + String(n.provider_email || '') + ' ' + coachName(n.provider_email) + ' #' + noteNumber(n) + ' ' + noteNumber(n)).toLowerCase();
       if (hay.indexOf(currentSearch) < 0) return false;
     }
+    // Clean start 11/23 (director's request): notes submitted before TRACKER_START
+    // show only in the Archive tab, never in the other note views.
+    if (currentMode === 'archive') return isHistorical(n);
+    if (isHistorical(n)) return false;
     if (currentMode === 'team') return true; // Team Notes: every note in scope
     if (currentMode === 'escalated') return matchesEscFilter(n) && (showHandledEscalations || isEscalationOpen(n));
-    if (currentFilter === 'all_flagged') return noteHasAnyFlag(n);
+    if (currentFilter === 'all_flagged') return noteHasAnyFlag(n) && !isHistorical(n);
     if (currentFilter === 'unreviewed') return noteNeedsReview(n);
     if (currentFilter === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
     if (currentFilter === 'director_escalated') return n.director_escalated;
@@ -1819,7 +1864,7 @@ function renderNotesList() {
   }
   if (filtered.length === 0) {
     updateBulkBar();
-    listEl.innerHTML = '<div class="empty-state"><p>' + ((currentMode === 'flagged' && currentFilter === 'unreviewed') ? 'All caught up — no flagged notes waiting for review on your team.' : (currentMode === 'escalated' ? 'Nothing open has been escalated to you.' : 'No notes match this filter.')) + '</p></div>';
+    listEl.innerHTML = '<div class="empty-state"><p>' + ((currentMode === 'flagged' && currentFilter === 'unreviewed') ? 'All caught up — no flagged notes waiting for review on your team.' : (currentMode === 'escalated' ? 'Nothing open has been escalated to you.' : (currentMode === 'archive' ? 'No archived notes match this filter.' : 'No notes match this filter.'))) + '</p></div>';
     return;
   }
 
@@ -2328,8 +2373,9 @@ async function autoScanInBackground() {
 function updateScanStatus() {
   var el = document.getElementById('scanStatus');
   if (!el) return;
-  var inView = allNotes.length;
-  var awaiting = allNotes.filter(function(n){ return !n.compliance_grade && !n.compliance_graded_at; }).length;
+  var currentNotes = allNotes.filter(function(n){ return !isHistorical(n); });
+  var inView = currentNotes.length;
+  var awaiting = currentNotes.filter(function(n){ return !n.compliance_grade && !n.compliance_graded_at; }).length;
   var html = '';
   if (autoScanError) html = 'Grading paused: ' + escapeHtml(autoScanError);
   else if (awaiting) html = 'Grading in progress: ' + (inView - awaiting).toLocaleString() + ' of ' + inView.toLocaleString() + ' notes checked. New grades appear automatically every few minutes.';
@@ -2415,6 +2461,7 @@ function renderNoteCard(note) {
   if (note.ur_referred) status.push('<span class="badge badge-escalated">UR' + (note.ur_resolved ? ' ✓' : '') + '</span>');
   if (isAwaitingScan(note)) status.push('<span class="badge badge-other">Awaiting scan</span>');
   var provNote = isProvisionalChart(note);
+  if (isHistorical(note)) status.push('<span class="badge badge-other" title="Submitted before ' + TRACKER_START_LABEL + '. Archived: not in the review queue and not counted.">Before ' + TRACKER_START_LABEL + '</span>');
   if (provNote) status.push('<span class="badge badge-other" title="Full assessment not done yet — generic goals are expected">Provisional chart</span>');
 
   // ── One-line "why flagged".
@@ -2755,6 +2802,9 @@ async function loadCaseloadPatterns() {
           (a.contributing_note_ids || []).slice().sort().join(',') === sortedIds;
       });
       if (isAcked) return;
+      // Only surface patterns that include at least one note since the start date.
+      var anyCurrent = res.noteIds.some(function(id){ var x = patternNotesById[String(id)]; return x && !isHistorical(x); });
+      if (!anyCurrent) return;
       results.push({ client_number: cn, program: program, pattern_type: d.type, label: d.label, evidence: res.evidence, noteIds: res.noteIds });
     });
   });
@@ -2892,7 +2942,7 @@ async function loadLeadershipDashboard() {
   function buildLeadershipNotesQuery() {
     return scopeNotesQuery(sb
       .from(TABLE)
-      .select('id, client_number, session_date, provider_email, program, note_type, session_length, concern_flagged, itp_flagged, ai_concern_flagged, escalated, escalated_date, resolved, resolved_date, compliance_grade, compliance_issues')
+      .select('id, client_number, session_date, created_at, linkage_code, other_flags, provider_email, program, note_type, session_length, concern_flagged, itp_flagged, ai_concern_flagged, escalated, escalated_date, resolved, resolved_date, compliance_grade, compliance_issues')
       .gte('session_date', sinceStr)
       .order('session_date', { ascending: true })
       .order('id', { ascending: true }));
@@ -3481,19 +3531,23 @@ var leadershipData = null; // cached computed sections so switching sub-tabs doe
 
 function renderLeadershipDashboard(notes, sliRows, utilSinceStr, sliHistoryByClient, simMap, coachSinceStr) {
   var container = document.getElementById('leadershipMode');
-  var coachingNotes = coachSinceStr ? notes.filter(function(n){ return n.session_date && n.session_date >= coachSinceStr; }) : notes;
+  // Safety Trend, Compliance and Provider Coaching count only notes submitted
+  // since TRACKER_START. Escalations (work already done) and Utilization
+  // (service hours vs. SLI) still use the full window.
+  var currentNotes = notes.filter(function(n){ return !isHistorical(n); });
+  var coachingNotes = currentNotes.filter(function(n){ return !coachSinceStr || (n.session_date && n.session_date >= coachSinceStr); });
   leadershipData = {
-    trend: computeMonthlyTrend(notes),
+    trend: computeMonthlyTrend(currentNotes),
     scorecard: computeProviderScorecard(coachingNotes, simMap || {}),
     escStats: computeEscalationStats(notes),
-    compliance: computeComplianceRollup(notes),
+    compliance: computeComplianceRollup(currentNotes),
     utilization: computeUtilization(notes, sliRows || [], utilSinceStr, sliHistoryByClient || {})
   };
 
   var openEscCount = (leadershipData.escStats.totalOpen || 0);
   var utilFlagCount = leadershipData.utilization.filter(function(r){ return r.status === 'not_engaged' || r.status === 'under' || r.status === 'over'; }).length;
   var providerSupportCount = leadershipData.scorecard.filter(function(p){ return p.reasons.length; }).length;
-  var complianceFlagCount = notes.filter(function(n){ return n.compliance_grade === 'Needs Improvement' || n.compliance_grade === 'Non-Compliant'; }).length;
+  var complianceFlagCount = currentNotes.filter(isDocQualityFlag).length;
 
   container.innerHTML = `
     <div class="mode-toggle" style="margin-bottom:20px;">
@@ -3503,6 +3557,7 @@ function renderLeadershipDashboard(notes, sliRows, utilSinceStr, sliHistoryByCli
       <div class="mode-tab lead-sub-tab" data-leadtab="compliance">Compliance${complianceFlagCount ? ' <span class="count">' + complianceFlagCount + '</span>' : ''}</div>
       <div class="mode-tab lead-sub-tab" data-leadtab="providers">Provider Coaching${providerSupportCount ? ' <span class="count">' + providerSupportCount + '</span>' : ''}</div>
     </div>
+    <div class="lead-note" style="margin-bottom:16px;">Safety Trend, Compliance and Provider Coaching count notes submitted on or after ${TRACKER_START_LABEL}. Older notes are archived and don't count.</div>
     <div id="leadSubContent"></div>
   `;
 
@@ -3538,7 +3593,7 @@ function renderLeadershipSubContent() {
     html = `
       <div class="lead-section">
         <div class="lead-section-title">Safety &amp; Concern Trend</div>
-        <div class="lead-section-sub">Last ${LEADERSHIP_MONTHS_BACK} months, by session date. Watch the amber (AI-caught, not self-reported) segment especially &mdash; that's the gap the safety-net scan exists to close.</div>
+        <div class="lead-section-sub">Notes submitted since ${TRACKER_START_LABEL}, by session date. Watch the amber (AI-caught, not self-reported) segment especially &mdash; that's the gap the safety-net scan exists to close.</div>
         ${renderMonthlyTrendHtml(d.trend)}
       </div>
     `;
@@ -3563,7 +3618,7 @@ function renderLeadershipSubContent() {
     html = `
       <div class="lead-section">
         <div class="lead-section-title">Coaching Scorecard</div>
-        <div class="lead-section-sub">Last ${COACHING.windowDays} days. A supervision and coaching lens &mdash; where a coach or a whole team could use support with documentation &mdash; not a compliance scoreboard.</div>
+        <div class="lead-section-sub">Notes submitted since ${TRACKER_START_LABEL} (up to the last ${COACHING.windowDays} days). A supervision and coaching lens &mdash; where a coach or a whole team could use support with documentation &mdash; not a compliance scoreboard.</div>
         ${renderProviderScorecardHtml(d.scorecard)}
       </div>
     `;
