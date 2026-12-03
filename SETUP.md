@@ -217,3 +217,13 @@ Debra's "risk because it was in a hospital" and "past thoughts of harm" flags co
 
 **Grading cost:** the `grade-notes` function should skip notes created before 11/23/26, and the "Grade oldest 25 now" button now only spends money on archived notes. Add a `created_at >= '2026-11-23'` filter to the function's ungraded-notes query.
 
+### grade-notes function updated (12/3/26)
+`edge/grade-notes/index.ts`, deployed in Supabase (Edge Functions → grade-notes → Code → Deploy):
+- Only grades notes created on or after 11/23/26 (`GRADE_FROM`, matching `TRACKER_START`). Older notes are never graded, so they cost nothing.
+- Sends each note's program and note kind (standard, or the U-code / G-code) with the text.
+- The rubric now includes Debra's Linkage rules and the scope clarifications listed above.
+- Every issue must end with the exact words from the note in quotes, or `(missing)`, so the tracker can highlight them exactly.
+- The caller check was already in place: only the cron job or a signed-in reviewer can run it. That closes the earlier "Still open" item about checking callers against `reviewers`.
+
+Still to confirm (Privacy Officer): the `ANTHROPIC_API_KEY` secret belongs to the Anthropic account covered by the BAA.
+
