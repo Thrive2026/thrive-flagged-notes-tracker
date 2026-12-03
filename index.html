@@ -918,7 +918,7 @@ function issueEvidence(n, issue, sentences) {
     if (best && bestScore >= 0.6) hits.push({ section: best.section, text: best.text, html: markHtml(best.text, wordRanges(best.text, qw)), tag: 'close' });
   });
   if (hits.length) return { kind: 'quote', hits: hits };
-  if (/\b(no|not|doesn'?t|does not|missing|lacks?|lacking|absent|without|fails? to|never|omit\w*)\b/i.test(body)) return { kind: 'absent', hits: [] };
+  if (/\(missing\)\s*$/i.test(body) || /\b(no|not|doesn'?t|does not|missing|lacks?|lacking|absent|without|fails? to|never|omit\w*)\b/i.test(body)) return { kind: 'absent', hits: [] };
   var iw = contentWords(body);
   var best2 = null, bestN = 0, bestWords = [];
   sentences.forEach(function(x){
