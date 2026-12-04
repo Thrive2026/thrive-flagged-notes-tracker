@@ -240,6 +240,8 @@ body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color
 .nc-btn.link:hover{text-decoration:underline;}
 .nc-btn:disabled{opacity:.5;cursor:not-allowed;}
 .nc-menu{position:relative;}
+/* Let the Escalate menu spill past the card edge instead of being cut off (12/4/26). */
+.note-card:has(details.nc-menu[open]){overflow:visible;position:relative;z-index:5;}
 .nc-menu summary::-webkit-details-marker{display:none;}
 .nc-menu-pop{position:absolute;z-index:20;top:calc(100% + 4px);left:0;background:var(--paper);border:1px solid var(--rule-strong);border-radius:var(--radius-sm);box-shadow:0 6px 18px rgba(26,40,97,.12);min-width:200px;padding:4px;}
 .nc-menu-item{display:block;width:100%;text-align:left;background:none;border:none;padding:8px 12px;font-family:'IBM Plex Sans',sans-serif;font-size:13px;color:var(--ink);cursor:pointer;border-radius:4px;}
@@ -412,6 +414,48 @@ mark{background:#fbe7a1;color:inherit;padding:0 1px;border-radius:2px;}
 .pn-text .nc-note p{font-size:13px;line-height:1.6;white-space:pre-wrap;margin:2px 0 0;}
 @media (max-width:640px){.fb-search.fb-note{max-width:none;flex-basis:100%;}.ev-box{margin:10px 12px 0;}}
 .nc-copyrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+
+/* ── 12/4/26 ease-of-use pass ──
+   Plain sentence-case type for tabs and labels (typewriter font kept only for
+   client and note numbers); pink only means risk; thin clickable number strip;
+   quiet grading line; fade on phone tab rows that scroll sideways. */
+.mode-tab{font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;font-weight:600;letter-spacing:0;text-transform:none;}
+.filter-tab{font-family:'IBM Plex Sans',sans-serif;font-size:13px;font-weight:600;letter-spacing:0;text-transform:none;}
+.qcount{color:var(--thrive-blue);}
+.nc-label{font-family:'IBM Plex Sans',sans-serif;font-size:12.5px;font-weight:700;text-transform:none;letter-spacing:0;color:var(--ink);}
+.ev-sec{font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;text-transform:none;letter-spacing:0;}
+.handled-toggle,.team-view-label{font-family:'IBM Plex Sans',sans-serif;font-size:12.5px;text-transform:none;letter-spacing:0;}
+.range-select{font-family:'IBM Plex Sans',sans-serif;font-size:12.5px;}
+.kpi .lbl{font-size:12px;letter-spacing:0;text-transform:none;}
+.nc-btn.send{border-color:var(--rule-strong);color:var(--thrive-blue);background:var(--paper);}
+.nc-btn.send:hover{border-color:var(--thrive-blue);background:#eef0f8;}
+.kpi-row.kpi-compact{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;}
+.kpi-compact .kpi{display:flex;align-items:baseline;gap:10px;padding:8px 14px;border-left-width:4px;box-shadow:none;font-family:inherit;text-align:left;}
+.kpi-compact .kpi .lbl{margin:0;font-size:12.5px;font-weight:600;}
+.kpi-compact .kpi .val{font-family:'IBM Plex Sans',sans-serif;font-size:17px;font-weight:700;}
+.kpi-btn{cursor:pointer;color:inherit;}
+.kpi-btn:hover{border-color:var(--thrive-blue);}
+.kpi-btn.on{background:#eef0f8;outline:2px solid var(--thrive-blue);outline-offset:-1px;}
+.kpi-btn.bad.on{background:var(--bad-bg);outline-color:var(--bad);}
+.esc-sub{padding:2px 6px 4px;}
+.esc-sub-lbl{font-size:12px;color:var(--muted);margin-right:2px;}
+.esc-chip{font-family:'IBM Plex Sans',sans-serif;font-size:12px;font-weight:600;padding:4px 11px;border-radius:999px;border:1.5px solid var(--rule-strong);background:var(--paper);color:var(--ink-soft);cursor:pointer;white-space:nowrap;}
+.esc-chip:hover{border-color:var(--thrive-blue);color:var(--thrive-blue);}
+.esc-chip.active{background:var(--thrive-blue);border-color:var(--thrive-blue);color:#fff;}
+.esc-chip.active .qcount{color:var(--thrive-yellow);}
+.scan-status{background:none;border:none;padding:0 2px;margin:-8px 0 4px;line-height:1.5;font-family:'IBM Plex Sans',sans-serif;font-size:12px;color:var(--muted);}
+.scan-status::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--thrive-yellow);margin-right:7px;vertical-align:1px;}
+.nc-open{margin-left:12px;font-family:'IBM Plex Sans',sans-serif;font-size:12.5px;font-weight:700;color:var(--thrive-blue);background:none;border:none;padding:0;cursor:pointer;white-space:nowrap;}
+.nc-open:hover{text-decoration:underline;}
+.scan-status + .list-count{margin-top:0;}
+.list-count{margin:-6px 0 14px;line-height:1.5;}
+.note-card.nc-next{box-shadow:0 0 0 3px var(--thrive-yellow),var(--shadow);transition:box-shadow .3s;}
+@media (max-width:640px){
+  .mode-toggle.more-right,#queueTabs.more-right,#escSubRow.more-right{-webkit-mask-image:linear-gradient(to right,#000 82%,transparent);mask-image:linear-gradient(to right,#000 82%,transparent);}
+  #escSubRow{overflow-x:auto;flex-wrap:nowrap;}
+  .kpi-compact .kpi{flex:1 1 140px;}
+  .nc-open{display:block;margin:4px 0 0;}
+}
 </style>
 </head>
 <body>
@@ -1642,14 +1686,12 @@ function renderShell(loading) {
         <div class="filter-bar fb">
           <div class="fb-row">
             <span id="queueTabs" class="fb-tabs">
-              <div class="filter-tab" data-filter="unreviewed" title="Flagged notes not yet reviewed, most urgent first">Needs Review<span class="qcount" data-q="unreviewed"></span></div>
-              <div class="filter-tab" data-filter="sent_back">Sent Back<span class="qcount" data-q="sent_back"></span></div>
-              <div class="filter-tab" data-filter="director_escalated">Director<span class="qcount" data-q="director_escalated"></span></div>
-              <div class="filter-tab" data-filter="escalated">Clinical Director<span class="qcount" data-q="escalated"></span></div>
-              <div class="filter-tab" data-filter="ur">Utilization Review<span class="qcount" data-q="ur"></span></div>
+              <div class="filter-tab" data-filter="unreviewed" title="Flagged notes not yet reviewed, most urgent first">To review<span class="qcount" data-q="unreviewed"></span></div>
+              <div class="filter-tab" data-filter="sent_back" title="Notes you sent back to the coach to fix">Sent back<span class="qcount" data-q="sent_back"></span></div>
+              <div class="filter-tab" data-filter="escalated_any" data-group="esc" title="Notes sent to a Director, the Clinical Director or Utilization Review">Escalated<span class="qcount" data-q="escalated_any"></span></div>
               <div class="filter-tab" data-filter="approved" title="Notes you or another reviewer approved since ${TRACKER_START_LABEL}. Search by Note # or client to find one again.">Approved<span class="qcount" data-q="approved"></span></div>
               <div class="filter-tab" data-filter="not_in_pimsy" title="Notes from the DAP tool with no matching Pimsy note after ${NOT_IN_PIMSY_DAYS} days. Usually the note wasn\u2019t entered in Pimsy, or the client # was typed differently. Check with the coach.">Not in Pimsy yet<span class="qcount" data-q="not_in_pimsy"></span></div>
-              <div class="filter-tab" data-filter="all_flagged" title="Every flagged note in the date window, reviewed or not">All Flagged</div>
+              <div class="filter-tab" data-filter="all_flagged" title="Every flagged note in the date window, reviewed or not">All</div>
             </span>
             <span id="escTabs" class="fb-tabs" style="display:none">
               <div class="filter-tab esc-tab" data-esc="to_me">To Me</div>
@@ -1658,9 +1700,15 @@ function renderShell(loading) {
             </span>
             <span id="teamViewLabel" class="team-view-label">${currentReviewer.isDirector ? 'All notes across your teams' : 'All notes from your team'}</span>
           </div>
+          <div class="fb-row esc-sub" id="escSubRow" style="display:none">
+            <span class="esc-sub-lbl">Show:</span>
+            <button class="esc-chip" data-filter="escalated_any">All<span class="qcount" data-q="escalated_any"></span></button>
+            <button class="esc-chip" data-filter="director_escalated">Director<span class="qcount" data-q="director_escalated"></span></button>
+            <button class="esc-chip" data-filter="escalated">Clinical Director<span class="qcount" data-q="escalated"></span></button>
+            <button class="esc-chip" data-filter="ur">Utilization Review<span class="qcount" data-q="ur"></span></button>
+          </div>
           <div class="fb-row">
-            <input type="search" id="searchInput" class="fb-search" placeholder="Search client #, note # or coach…" value="${escapeHtml(currentSearch)}"/>
-            <input type="search" id="noteNumInput" class="fb-search fb-note" placeholder="Note #" title="Go straight to one note, in any tab" value="${escapeHtml(currentNoteNumber)}"/>
+            <input type="search" id="searchInput" class="fb-search" placeholder="Search client #, Pimsy note # or coach…" title="Type a Pimsy note # to jump straight to that note, in any tab" value="${escapeHtml(currentSearch)}"/>
             <select class="range-select" id="flagFilterSelect" title="Show one kind of flag">
               <option value="all">All flag types</option>
               <option value="risk">Potential risk</option>
@@ -1672,13 +1720,13 @@ function renderShell(loading) {
               <option value="awaiting_scan">Not graded yet</option>
             </select>
             <button class="fb-btn" id="moreFiltersBtn">Filters<span id="moreFiltersCount"></span> \u25BE</button>
-            <label class="handled-toggle" id="groupToggleWrap"><input type="checkbox" id="groupByCoachChk" ${groupByCoach ? 'checked' : ''}/> Group by coach</label>
             <div class="filter-spacer"></div>
             <button class="fb-btn icon" id="refreshBtn" title="Refresh">&#8635;</button>
             <span id="lastSyncedLabel" class="fb-synced" title="The list updates when you sign in or press refresh.">Updated ${fmtLastSynced(lastSyncedAt)}</span>
           </div>
           <div class="fb-row fb-more" id="moreFilters" style="${moreFiltersOpen ? '' : 'display:none'}">
             <span id="peopleFilters" style="display:contents">${renderPeopleFilterSelects()}</span>
+            <label class="handled-toggle" id="groupToggleWrap"><input type="checkbox" id="groupByCoachChk" ${groupByCoach ? 'checked' : ''}/> Group by coach</label>
             <select class="range-select" id="dateRangeSelect" title="Flagged notes still needing review always show, regardless of this window.">
               <option value="90">Last 90 days</option>
               <option value="180">Last 6 months</option>
@@ -1715,7 +1763,7 @@ function renderShell(loading) {
     };
   }
   document.querySelectorAll('.filter-tab[data-filter]').forEach(function(tab){
-    tab.onclick = function(){ currentFilter = tab.getAttribute('data-filter'); listLimit = LIST_PAGE_SIZE; renderNotesList(); };
+    tab.onclick = function(){ currentFilter = tab.getAttribute('data-filter'); listLimit = LIST_PAGE_SIZE; refreshNotesView(); };
   });
   bindPeopleFilters();
   document.querySelectorAll('.esc-tab').forEach(function(tab){
@@ -1726,7 +1774,7 @@ function renderShell(loading) {
   var flagSelectEl = document.getElementById('flagFilterSelect');
   if (flagSelectEl) {
     flagSelectEl.value = currentFlagFilter;
-    flagSelectEl.onchange = function(){ currentFlagFilter = flagSelectEl.value; listLimit = LIST_PAGE_SIZE; renderNotesList(); };
+    flagSelectEl.onchange = function(){ currentFlagFilter = flagSelectEl.value; listLimit = LIST_PAGE_SIZE; refreshNotesView(); };
   }
   var searchEl = document.getElementById('searchInput');
   if (searchEl) {
@@ -1736,14 +1784,22 @@ function renderShell(loading) {
       searchTimer = setTimeout(function(){ currentSearch = searchEl.value.trim().toLowerCase(); listLimit = LIST_PAGE_SIZE; renderNotesList(); }, 200);
     };
   }
-  var noteNumEl = document.getElementById('noteNumInput');
-  if (noteNumEl) {
-    var noteNumTimer = null;
-    noteNumEl.oninput = function(){
-      clearTimeout(noteNumTimer);
-      noteNumTimer = setTimeout(function(){ currentNoteNumber = noteNumEl.value.trim(); listLimit = LIST_PAGE_SIZE; renderNotesList(); }, 200);
-    };
-  }
+  document.querySelectorAll('.esc-chip[data-filter]').forEach(function(chip){
+    chip.onclick = function(){ currentFilter = chip.getAttribute('data-filter'); listLimit = LIST_PAGE_SIZE; renderNotesList(); };
+  });
+  // Number strip: click a number to see those notes (12/4/26 redesign).
+  var kpiRowEl = document.getElementById('kpiRow');
+  if (kpiRowEl) kpiRowEl.onclick = function(e){
+    var b = e.target.closest('[data-kpi]');
+    if (!b || currentMode !== 'flagged') return;
+    var k = b.getAttribute('data-kpi');
+    currentFilter = 'unreviewed';
+    currentFlagFilter = (k === 'risk' && currentFlagFilter !== 'risk') ? 'risk' : 'all';
+    var fs = document.getElementById('flagFilterSelect'); if (fs) fs.value = currentFlagFilter;
+    listLimit = LIST_PAGE_SIZE;
+    refreshNotesView();
+  };
+  bindScrollFades();
   var moreBtnEl = document.getElementById('moreFiltersBtn');
   if (moreBtnEl) moreBtnEl.onclick = function(){
     moreFiltersOpen = !moreFiltersOpen;
@@ -1860,6 +1916,7 @@ function queueCount(q) {
     if (q === 'director_escalated') return n.director_escalated && !n.director_escalated_ack;
     if (q === 'escalated') return n.escalated && !n.resolved;
     if (q === 'ur') return n.ur_referred && !n.ur_resolved;
+    if (q === 'escalated_any') return (n.director_escalated && !n.director_escalated_ack) || (n.escalated && !n.resolved) || (n.ur_referred && !n.ur_resolved);
     return false;
   }).length;
 }
@@ -1899,12 +1956,13 @@ function kpiRowHtml() {
     return '<div class="kpi-row kpi-compact">'
       + '<div class="kpi"><div class="lbl">Notes since ' + TRACKER_START_LABEL + '</div><div class="val">' + teamCurrent.length.toLocaleString() + '</div></div>'
       + '<div class="kpi"><div class="lbl">Coaches</div><div class="val">' + Object.keys(providers).length + '</div></div>'
-      + '<div class="kpi bad"><div class="lbl">Need review</div><div class="val">' + needs + '</div></div>'
+      + '<div class="kpi"><div class="lbl">Need review</div><div class="val">' + needs + '</div></div>'
       + '</div>';
   }
+  var riskOn = currentFilter === 'unreviewed' && currentFlagFilter === 'risk';
   return '<div class="kpi-row kpi-compact">'
-    + '<div class="kpi bad"><div class="lbl">Need review</div><div class="val">' + needs + '</div></div>'
-    + '<div class="kpi bad"><div class="lbl">Potential risk, not yet reviewed</div><div class="val">' + risk + '</div></div>'
+    + '<button class="kpi kpi-btn' + ((currentFilter === 'unreviewed' && !riskOn) ? ' on' : '') + '" data-kpi="needs" title="Show every note waiting for review"><div class="lbl">Need review</div><div class="val">' + needs + '</div></button>'
+    + '<button class="kpi kpi-btn bad' + (riskOn ? ' on' : '') + '" data-kpi="risk" title="' + (riskOn ? 'Show all notes again' : 'Show only possible-risk notes') + '"><div class="lbl">Possible risk, not yet reviewed</div><div class="val">' + risk + '</div></button>'
     + '</div>';
 }
 
@@ -1971,6 +2029,8 @@ function switchMode(mode) {
   notesEl.style.display = isNotesView ? 'block' : 'none';
   var qt = document.getElementById('queueTabs');
   if (qt) qt.style.display = (mode === 'flagged') ? '' : 'none';
+  var esr = document.getElementById('escSubRow');
+  if (esr) esr.style.display = (mode === 'flagged' && ESC_FILTERS[currentFilter]) ? '' : 'none';
   var tl = document.getElementById('teamViewLabel');
   if (tl) {
     tl.style.display = (mode === 'team' || mode === 'archive') ? '' : 'none';
@@ -1994,14 +2054,42 @@ function switchMode(mode) {
   }
 }
 
+// The Escalated tab and its Show: chips (12/4/26 redesign: one tab instead of three).
+var ESC_FILTERS = { escalated_any: 1, director_escalated: 1, escalated: 1, ur: 1 };
+// One search box (12/4/26): "#1234", or a number that is exactly some note's
+// Pimsy note #, jumps to that note in any tab. Anything else searches the list.
+function noteLookupQuery(q) {
+  q = String(q || '').trim();
+  if (!q) return '';
+  if (/^#\s*\S+/.test(q)) return q.replace(/^#\s*/, '');
+  if (/^\d{3,}$/.test(q) && allNotes.some(function(n){ return noteNumber(n) === q || String(n.id) === q; })) return q;
+  return '';
+}
+// Phones: fade the right edge of a sideways-scrolling tab row so it's clear
+// there are more tabs. The fade goes away once scrolled to the end.
+function bindScrollFades() {
+  document.querySelectorAll('.mode-toggle, #queueTabs, #escSubRow').forEach(function(el){
+    var upd = function(){ el.classList.toggle('more-right', el.scrollWidth - el.clientWidth - el.scrollLeft > 4); };
+    el.onscroll = upd; upd();
+  });
+}
+window.addEventListener('resize', function(){ if (typeof bindScrollFades === 'function') bindScrollFades(); });
+
 function renderNotesList() {
   document.querySelectorAll('.filter-tab[data-filter]').forEach(function(tab){
-    tab.classList.toggle('active', tab.getAttribute('data-filter') === currentFilter);
+    var f = tab.getAttribute('data-filter');
+    tab.classList.toggle('active', f === currentFilter || (f === 'escalated_any' && !!ESC_FILTERS[currentFilter]));
   });
   document.querySelectorAll('.esc-tab').forEach(function(tab){
     tab.classList.toggle('active', tab.getAttribute('data-esc') === currentEscFilter);
   });
 
+  var esr = document.getElementById('escSubRow');
+  if (esr) esr.style.display = (currentMode === 'flagged' && ESC_FILTERS[currentFilter]) ? '' : 'none';
+  document.querySelectorAll('.esc-chip[data-filter]').forEach(function(c){
+    c.classList.toggle('active', c.getAttribute('data-filter') === currentFilter);
+  });
+  currentNoteNumber = noteLookupQuery(currentSearch);
   if (currentNoteNumber) { renderNoteNumberLookup(); return; }
 
   var filtered = allNotes.filter(function(n){
@@ -2023,6 +2111,7 @@ function renderNotesList() {
     if (currentFilter === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
     if (currentFilter === 'approved') return n.reviewed && n.review_outcome === 'approved';
     if (currentFilter === 'not_in_pimsy') return isNotInPimsy(n);
+    if (currentFilter === 'escalated_any') return n.director_escalated || n.escalated || n.ur_referred;
     if (currentFilter === 'director_escalated') return n.director_escalated;
     if (currentFilter === 'escalated') return n.escalated;
     if (currentFilter === 'ur') return n.ur_referred;
@@ -2049,7 +2138,7 @@ function renderNotesList() {
   if (grouped && countEl) {
     var coachSet = {};
     filtered.forEach(function(n){ coachSet[String(n.provider_email || '').toLowerCase()] = true; });
-    countEl.textContent += ' from ' + Object.keys(coachSet).length + ' coach' + (Object.keys(coachSet).length === 1 ? '' : 'es') + ' \u2014 click a coach to see their notes';
+    countEl.textContent += ' from ' + Object.keys(coachSet).length + ' coach' + (Object.keys(coachSet).length === 1 ? '' : 'es') + '. Click a coach to see their notes, or tick boxes to approve several at once.';
   }
   var html = '';
   var total = filtered.length;
@@ -2178,12 +2267,12 @@ function bindCardActions(filtered) {
     var collapseBtn = document.getElementById('collapseToggle_' + note.id);
     var contentDiv = document.getElementById('noteContent_' + note.id);
     if (collapseBtn && contentDiv) {
-      if (expandedCards[note.id]) { contentDiv.style.display = 'block'; collapseBtn.textContent = 'Hide \u25B4'; }
+      if (expandedCards[note.id]) { contentDiv.style.display = 'block'; collapseBtn.textContent = 'Hide full note \u25B4'; }
       collapseBtn.onclick = function(){
         var nowHidden = contentDiv.style.display !== 'none';
         if (nowHidden) delete expandedCards[note.id]; else expandedCards[note.id] = true;
         contentDiv.style.display = nowHidden ? 'none' : 'block';
-        collapseBtn.textContent = nowHidden ? 'Review note \u25BE' : 'Hide \u25B4';
+        collapseBtn.textContent = nowHidden ? 'Show full note \u25BE' : 'Hide full note \u25B4';
       };
     }
 
@@ -2202,7 +2291,20 @@ function bindCardActions(filtered) {
 
 // Apply a saved change to the in-memory notes and redraw just the list, so
 // the page doesn't reload or jump back to the top after every action.
-function applyLocal(ids, fields) {
+function applyLocal(ids, fields, noAdvance) {
+  // Next note (12/4/26): remember the card after this one so we can bring it
+  // into view once the list redraws. Escalate to Director + UR saves twice;
+  // only the first save moves on.
+  var nextId = null;
+  if (!noAdvance && ids.length === 1) {
+    var sid = String(ids[0]), now = Date.now();
+    if (!(lastAdvance.id === sid && now - lastAdvance.t < 3000)) {
+      var order = Array.prototype.map.call(document.querySelectorAll('.note-card[data-id]'), function(c){ return c.getAttribute('data-id'); });
+      var at = order.indexOf(sid);
+      if (at >= 0 && at < order.length - 1) nextId = order[at + 1];
+      lastAdvance = { id: sid, t: now };
+    }
+  }
   var set = {};
   ids.forEach(function(id){ set[String(id)] = true; });
   allNotes.forEach(function(n){ if (set[String(n.id)]) Object.assign(n, fields); });
@@ -2211,6 +2313,17 @@ function applyLocal(ids, fields) {
   var y = window.scrollY;
   refreshNotesView();
   window.scrollTo(0, y);
+  if (nextId) bringCardIntoView(nextId);
+}
+var lastAdvance = { id: null, t: 0 };
+function bringCardIntoView(id) {
+  var card = document.querySelector('.note-card[data-id="' + String(id).replace(/"/g, '') + '"]');
+  if (!card) return;
+  var bar = document.querySelector('.topbar');
+  var top = card.getBoundingClientRect().top + window.scrollY - (bar ? bar.offsetHeight : 0) - 14;
+  window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  card.classList.add('nc-next');
+  setTimeout(function(){ card.classList.remove('nc-next'); }, 1600);
 }
 
 function fadeOutCard(id) {
@@ -2259,8 +2372,8 @@ async function reviewAction(ids, action, opts) {
 async function undoReview(ids) {
   var r = await reviewAction(ids, 'unreview');
   if (r.error) { alert('Could not undo: ' + r.error.message); return; }
-  applyLocal(ids, r.fields);
-  showToast('Moved back to Needs Review');
+  applyLocal(ids, r.fields, true);
+  showToast('Moved back to To review');
 }
 
 async function approveIds(ids, reason) {
@@ -2774,16 +2887,15 @@ function renderNoteCard(note) {
   acts += escMenu;
   if (note.director_escalated && !note.director_escalated_ack) acts += '<button class="nc-btn ghost" id="ackDirectorBtn_' + note.id + '">Acknowledge escalation</button>';
   if (note.ur_referred && !note.ur_resolved) acts += '<button class="nc-btn ghost" id="urDoneBtn_' + note.id + '">Mark UR complete</button>';
-  acts += '<button class="nc-btn link collapse-toggle-lite" id="collapseToggle_' + note.id + '">Review note ▾</button>';
 
   return `
-    <div class="note-card nc${tone}">
+    <div class="note-card nc${tone}" data-id="${escapeHtml(String(note.id))}">
       <div class="nc-head">
         ${(!note.reviewed && currentMode === 'flagged') ? '<input type="checkbox" class="nc-check" data-id="' + escapeHtml(String(note.id)) + '"' + (selectedIds[note.id] ? ' checked' : '') + ' title="Select for bulk approve"/>' : ''}
         <div class="nc-main">
           <div class="nc-title"><span class="client">${escapeHtml(note.client_number || 'No client #')}</span><span class="nc-dot">·</span><span class="nc-num${hasPimsyNumber(note) ? '' : ' pending'}" title="${hasPimsyNumber(note) ? 'Pimsy note number' : 'The Pimsy note number appears once the Pimsy Notes upload is connected. Tracker ID: ' + escapeHtml(noteNumberLabel(note))}">${escapeHtml(noteNumberDisplay(note))}</span><span class="nc-dot">·</span>${escapeHtml(note.program || '—')}<span class="nc-dot">·</span>${dateStr}${note.created_at ? '<span class="nc-dot">·</span><span title="Released for review (submitted)">Released ' + new Date(note.created_at).toLocaleDateString() + '</span>' : ''}</div>
           ${note._copies ? '<div class="nc-sub" title="The DAP note tool saves a copy every time Generate is clicked">Generated ' + (note._copies + 1) + ' times for this client and date. Showing the latest.</div>' : ''}
-          <div class="nc-sub"><span title="${escapeHtml(note.provider_email || '')}">${escapeHtml(coachName(note.provider_email))}</span>${note.provider_email ? ' · ' + escapeHtml(managerFor(note.provider_email)) : ''}</div>
+          <div class="nc-sub"><span title="${escapeHtml(note.provider_email || '')}">${escapeHtml(coachName(note.provider_email))}</span>${note.provider_email ? ' · ' + escapeHtml(managerFor(note.provider_email)) : ''}<button class="nc-open" id="collapseToggle_${note.id}" title="The full Description, Assessment and Plan, what to look at, history, and the message to the coach">Show full note ▾</button></div>
         </div>
         <div class="nc-status">${status.join('')}</div>
       </div>
