@@ -291,3 +291,6 @@ First run: 7,338 notes matched. The unmatched-reasons check (`pimsy-unmatched-re
 - **DAP tool:** Client Number must include the number (3+ digits) when entered. U1, U2, G and Hospital may still leave it blank, because a chart may not exist yet.
 - **Upload Pimsy Notes at least weekly**, so new notes can match.
 
+### Not in Pimsy yet tab (12/4/26)
+Review Queue tab listing DAP-tool notes with no Pimsy note # more than `NOT_IN_PIMSY_DAYS` (7) days after they were created. First-contact Linkage notes (U1, U2, G) with no client # are left out. Empty until the Pimsy match has filled at least one note.
+
