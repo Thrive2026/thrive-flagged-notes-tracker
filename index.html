@@ -1152,6 +1152,20 @@ function noteNumberLabel(n) {
 // shown as "Note #". Until the Pimsy Notes upload fills pimsy_note_number,
 // the card says so instead of showing the tracker's internal ID, which
 // managers were (reasonably) trying to match against Pimsy (12/4/26).
+// NOT IN PIMSY YET (12/4/26): a DAP-tool note with no matching Pimsy note after
+// NOT_IN_PIMSY_DAYS. Usually never entered in Pimsy, or the client # was typed
+// differently. Leaves out first-contact Linkage notes (U1, U2, G) with no client #,
+// where a chart may not exist yet. Only works once the Pimsy match is running,
+// so it stays empty until at least one note has a Pimsy number.
+var NOT_IN_PIMSY_DAYS = 7;
+function isNotInPimsy(n) {
+  if (hasPimsyNumber(n) || isHistorical(n)) return false;
+  if (!allNotes.some(hasPimsyNumber)) return false;
+  var noDigits = !/\d{3,}/.test(String(n.client_number || ''));
+  if (noDigits && /^(U1|U2|G)/i.test(String(n.linkage_code || ''))) return false;
+  var made = n.created_at ? new Date(n.created_at) : null;
+  return !!made && (Date.now() - made.getTime()) > NOT_IN_PIMSY_DAYS * 86400000;
+}
 function hasPimsyNumber(n) { return n.pimsy_note_number != null && n.pimsy_note_number !== ''; }
 function noteNumberDisplay(n) {
   return hasPimsyNumber(n) ? 'Note #' + String(n.pimsy_note_number) : 'Pimsy note # pending';
@@ -1634,6 +1648,7 @@ function renderShell(loading) {
               <div class="filter-tab" data-filter="escalated">Clinical Director<span class="qcount" data-q="escalated"></span></div>
               <div class="filter-tab" data-filter="ur">Utilization Review<span class="qcount" data-q="ur"></span></div>
               <div class="filter-tab" data-filter="approved" title="Notes you or another reviewer approved since ${TRACKER_START_LABEL}. Search by Note # or client to find one again.">Approved<span class="qcount" data-q="approved"></span></div>
+              <div class="filter-tab" data-filter="not_in_pimsy" title="Notes from the DAP tool with no matching Pimsy note after ${NOT_IN_PIMSY_DAYS} days. Usually the note wasn\u2019t entered in Pimsy, or the client # was typed differently. Check with the coach.">Not in Pimsy yet<span class="qcount" data-q="not_in_pimsy"></span></div>
               <div class="filter-tab" data-filter="all_flagged" title="Every flagged note in the date window, reviewed or not">All Flagged</div>
             </span>
             <span id="escTabs" class="fb-tabs" style="display:none">
@@ -1841,6 +1856,7 @@ function queueCount(q) {
     if (q === 'unreviewed') return noteNeedsReview(n);
     if (q === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
     if (q === 'approved') return n.reviewed && n.review_outcome === 'approved';
+    if (q === 'not_in_pimsy') return isNotInPimsy(n);
     if (q === 'director_escalated') return n.director_escalated && !n.director_escalated_ack;
     if (q === 'escalated') return n.escalated && !n.resolved;
     if (q === 'ur') return n.ur_referred && !n.ur_resolved;
@@ -2006,6 +2022,7 @@ function renderNotesList() {
     if (currentFilter === 'unreviewed') return noteNeedsReview(n);
     if (currentFilter === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
     if (currentFilter === 'approved') return n.reviewed && n.review_outcome === 'approved';
+    if (currentFilter === 'not_in_pimsy') return isNotInPimsy(n);
     if (currentFilter === 'director_escalated') return n.director_escalated;
     if (currentFilter === 'escalated') return n.escalated;
     if (currentFilter === 'ur') return n.ur_referred;
