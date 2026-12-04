@@ -243,6 +243,7 @@ body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color
 .nc-menu summary::-webkit-details-marker{display:none;}
 .nc-menu-pop{position:absolute;z-index:20;top:calc(100% + 4px);left:0;background:var(--paper);border:1px solid var(--rule-strong);border-radius:var(--radius-sm);box-shadow:0 6px 18px rgba(26,40,97,.12);min-width:200px;padding:4px;}
 .nc-menu-item{display:block;width:100%;text-align:left;background:none;border:none;padding:8px 12px;font-family:'IBM Plex Sans',sans-serif;font-size:13px;color:var(--ink);cursor:pointer;border-radius:4px;}
+.nc-menu-check{display:flex;align-items:center;gap:6px;padding:8px 12px 6px;font-size:12.5px;font-weight:600;color:var(--good);border-bottom:1px solid var(--rule);margin-bottom:4px;cursor:pointer;}
 .nc-menu-item:hover{background:var(--bg);color:var(--esc);}
 .nc-details{border-top:1px solid var(--rule);padding:16px 20px;}
 .nc-section{margin-bottom:14px;}
@@ -362,6 +363,7 @@ body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color
 .lead-table.compact td.focus-cell{min-width:190px;}
 /* ── 12/1/26: why it flagged, note numbers, pattern notes ── */
 .nc-num{font-family:'IBM Plex Mono',monospace;font-size:12.5px;color:var(--ink-soft);}
+.nc-num.pending{font-family:'IBM Plex Sans',sans-serif;font-size:11.5px;color:var(--muted);font-style:italic;}
 .fb-search.fb-note{flex:0 1 120px;max-width:130px;}
 .ev-box{margin:10px 20px 0;background:var(--bg);border:1px solid var(--rule);border-radius:var(--radius-sm);padding:10px 12px;}
 .ev-item{padding:4px 0 6px 10px;border-left:3px solid var(--rule-strong);margin-bottom:8px;}
@@ -382,6 +384,16 @@ body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color
 .ev-excused{margin:4px 0 0 16px;font-size:12px;line-height:1.5;}
 .ev-excused s{color:var(--muted);}
 .ev-why{color:var(--good);font-style:italic;}
+.ev-dispute{margin-top:5px;font-size:11.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+.ev-dispute a{color:var(--muted);text-decoration:underline;}
+.ev-dispute a:hover{color:var(--thrive-blue);}
+.ev-dispute.done{color:var(--good);}
+.ev-dispute-q{font-weight:600;color:var(--ink-soft);}
+.ev-reason{font-family:'IBM Plex Sans',sans-serif;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;border:1.5px solid var(--rule-strong);background:var(--paper);color:var(--ink-soft);cursor:pointer;}
+.ev-reason:hover{border-color:var(--thrive-blue);color:var(--thrive-blue);}
+.fb-examples{margin-top:4px;font-size:11.5px;color:var(--ink-soft);}
+.fb-examples summary{cursor:pointer;color:var(--thrive-blue);}
+.fb-examples ul{margin:4px 0 0 16px;}
 mark{background:#fbe7a1;color:inherit;padding:0 1px;border-radius:2px;}
 .cg-themes{flex-basis:100%;font-size:11.5px;color:var(--ink-soft);margin-top:2px;}
 .pattern-notes{margin-top:10px;}
@@ -399,6 +411,7 @@ mark{background:#fbe7a1;color:inherit;padding:0 1px;border-radius:2px;}
 .pn-text .nc-note{margin-top:6px;}
 .pn-text .nc-note p{font-size:13px;line-height:1.6;white-space:pre-wrap;margin:2px 0 0;}
 @media (max-width:640px){.fb-search.fb-note{max-width:none;flex-basis:100%;}.ev-box{margin:10px 12px 0;}}
+.nc-copyrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 </style>
 </head>
 <body>
@@ -469,6 +482,7 @@ async function attachRosterScope(reviewer, userId) {
   reviewer.directorByProvider = {}; // lowercased provider_email -> director name
   reviewer.nameByProvider = {};     // lowercased provider_email -> coach name (roster.provider_name)
   reviewer.isDirector = false;
+  reviewer.id = userId;
   if (reviewer.role === 'org_wide') {
     reviewer.supervisedProviders = null;
     reviewer.isDirector = true;
@@ -732,6 +746,8 @@ function linkageStep(n) {
   return null;
 }
 
+// Words that DO mean clinical work: the peer-language and case-management rules never excuse these.
+var CLINICAL_ACT_RE = /diagnos|assess(ed|ing|ment)? (the )?(peer|client|risk|symptom|depress|anxi|mental)|lethality|risk level|rated|c-ssrs|columbia|\bcbt\b|\bdbt\b|\bemdr\b|therap(y|ist|eutic)|psychotherap|treatment plan|clinical (intervention|judg)|evaluat\w* (the )?(peer|client|mood|symptom)/i;
 var NOT_COUNTED_RULES = [
   { id: 'provisional_goal',
     applies: function(n, issue, theme){ return theme === 'goal_link' && isProvisionalChart(n); },
@@ -745,15 +761,18 @@ var NOT_COUNTED_RULES = [
   { id: 'linkage_outcome',
     applies: function(n, issue, theme){ var s = linkageStep(n); return isLinkageNote(n) && (s === 'referral' || /^U[4-9]$/.test(s || '')) && theme !== 'scope'; },
     reason: 'U4–U9 and referral notes record an outcome (attendance, or the referral made). The conversation was documented in the earlier note.' },
-  { id: 'scope_referral_link',
-    applies: function(n, issue, theme){ return theme === 'scope' && /case manag|care coordinat/i.test(issue) && /referr|resource|link|buckeye|\bcm\b|case manager/i.test(issue); },
-    reason: 'Linking peers to referrals and resources, and to their Buckeye case manager, is a PRS function (DBH, SAMHSA, and Buckeye’s Linkage expectations).' },
+  { id: 'case_mgmt_skills',
+    applies: function(n, issue, theme){ return theme === 'scope' && /case manag|care coordinat|coordinat|referr|resource|link(ed|ing|age)?\b|navigat|advoca|appointment|schedul|benefit|transport|housing|insurance|paperwork|application|buckeye|\bcm\b/i.test(issue) && !CLINICAL_ACT_RE.test(issue); },
+    reason: 'Peer supporters use case management skills: linking to referrals and resources, coordinating care, advocacy, appointments, benefits, housing and transportation (DBH, SAMHSA, manager meeting 12/2026).' },
   { id: 'scope_options',
     applies: function(n, issue, theme){ return theme === 'scope' && /options?\b/i.test(issue) && /treatment|recovery|service|level of care|program/i.test(issue); },
     reason: 'Helping a peer understand their treatment and recovery options is a PRS function (DBH).' },
-  { id: 'scope_stage',
-    applies: function(n, issue, theme){ return theme === 'scope' && /stages? of change|staging|readiness/i.test(issue); },
-    reason: 'Giving the observed example behind a stage of change is taught in the DBH PRS 40-hour training.' },
+  { id: 'stage_of_change',
+    applies: function(n, issue, theme){ return /stages? of change|precontemplat|contemplat|preparation stage|action stage|maintenance stage|\bstaging\b|readiness (to|for) change/i.test(issue); },
+    reason: 'Stages of change are an expected part of peer support work and aren\u2019t flagged (DBH PRS training, manager meeting 12/2026).' },
+  { id: 'peer_language',
+    applies: function(n, issue, theme){ return theme === 'scope' && /coping|trigger|relapse prevention|wellness|\bwrap\b|self-care|boundar|grounding|recovery (plan|capital|goal|tools?)|active listening|lived experience|symptom|feeling|emotion|mood/i.test(issue) && !CLINICAL_ACT_RE.test(issue); },
+    reason: 'Peer support language (coping skills, triggers, wellness, recovery tools, or what the peer said about how they feel) isn\u2019t clinical work.' },
   { id: 'scope_presents_as',
     applies: function(n, issue, theme){ return theme === 'scope' && /presents? as|presentation/i.test(issue); },
     reason: '“Peer presents as…” comes from the note’s checkbox fields.' },
@@ -796,7 +815,7 @@ function isDocQualityFlag(n) {
 // at the text; the reviewer still decides.
 // ══════════════════════════════════════════════════════════════════
 var RISK_TERMS = [
-  /\b(suicid\w*|kill(ing)? (my|him|her|them)sel(f|ves)|end(ing)? (my|his|her|their) (own )?life|want(s|ed)? to die|better off dead|self[- ]?harm\w*|(harm|hurt)(ing)? (my|him|her|them)sel(f|ves)|cutting|overdos\w*|homicid\w*|(harm|hurt)(ing)? (others|someone|anyone)|thoughts of (harm|hurting|dying)|weapons?|guns?|abus(e|ed|ing|ive)|assault\w*|domestic violence|unsafe|relaps\w*)\b/gi,
+  /\b(suicid\w*|kill(ing)? (my|him|her|them)sel(f|ves)|end(ing)? (my|his|her|their) (own )?life|want(s|ed)? to die|better off dead|self[- ]?harm\w*|(harm|hurt)(ing)? (my|him|her|them)sel(f|ves)|cutting|overdos\w*|homicid\w*|(harm|hurt)(ing)? (others|someone|anyone)|thoughts of (harm|hurting|dying)|hopeless\w*|(a |being a )?burden|trapped|no (reason|point) (to|in) (live|living|going on)|can'?t go on|no way out|giv(e|ing) (away|up on) (my|his|her|their)|say(ing)? goodbye|wish(es|ed)? (i|he|she|they) (was|were|wasn'?t|weren'?t) (here|alive)|not (want|wanting) to (be here|wake up)|weapons?|guns?|abus(e|ed|ing|ive)|assault\w*|domestic violence|unsafe|relaps\w*)\b/gi,
   /\b(SI|HI|OD)\b/g
 ];
 var SETTING_TERMS = [
@@ -976,7 +995,7 @@ function flagEvidence(n) {
     var other = noteByIdLocal(x.id);
     var shared = other ? sharedSentences(n, sentences, other) : [];
     push({ cls: x.crossClient ? 'risk' : 'warn',
-      title: (x.crossClient ? 'Matches client ' + (x.client || '?') + '’s note' : 'Repeats this client’s note') + (other ? ' #' + noteNumberLabel(other) : '') + ' from ' + fmt(x.date) + ' (' + Math.round(x.sim * 100) + '% the same)',
+      title: (x.crossClient ? 'Matches client ' + (x.client || '?') + '’s note' : 'Repeats this client’s note') + ((other && hasPimsyNumber(other)) ? ' #' + other.pimsy_note_number : '') + ' from ' + fmt(x.date) + ' (' + Math.round(x.sim * 100) + '% the same)',
       hits: shared, empty: shared.length ? '' : 'The overlap is spread across the note rather than in whole sentences.' });
   });
 
@@ -986,7 +1005,7 @@ function flagEvidence(n) {
     if (!counted.length) push({ cls: 'warn', title: 'Documentation graded ' + n.compliance_grade + (n.compliance_score != null ? ' (' + n.compliance_score + '/100)' : ''), hits: [], empty: 'The grader didn’t list specific issues.' });
     counted.forEach(function(i){
       var tag = issueTag(i), ev = issueEvidence(n, i, sentences);
-      push({ cls: n.compliance_grade === 'Non-Compliant' ? 'risk' : 'warn', label: tag || 'Documentation', title: stripIssueTag(i), hits: ev.hits,
+      push({ cls: n.compliance_grade === 'Non-Compliant' ? 'risk' : 'warn', label: tag || 'Documentation', title: stripIssueTag(i), hits: ev.hits, issue: i, noteId: n.id,
         empty: ev.kind === 'absent' ? 'This is about something missing from the note, so there’s no sentence to point to.' : (ev.kind === 'none' ? 'Couldn’t match this to a sentence. Read the note to check.' : ''),
         guess: ev.kind === 'guess' });
     });
@@ -996,6 +1015,91 @@ function flagEvidence(n) {
   if (n.itp_flagged) push({ cls: 'info', title: 'Coach flagged an ITP update', hits: [] });
   return { items: items, marks: marks };
 }
+
+// ══════════════════════════════════════════════════════════════════
+// "DOESN'T APPLY" FEEDBACK (12/4/26)
+// Under each documentation issue, a reviewer can mark it as not applying,
+// with one click from a 4-option pick list. This doesn't change the flag or
+// the grade -- the reviewer still approves or sends back as usual. It's
+// collected so leadership can review, once a month, which rules managers
+// disagree with most (Leadership Dashboard -> Flag Feedback, org-wide only)
+// and decide whether to change the grader's rules. Documentation issues
+// only: risk flags never get this button.
+// Needs the flag_disputes table (SQL in SETUP.md). Until it exists the
+// button simply doesn't show.
+// ══════════════════════════════════════════════════════════════════
+var DISPUTE_REASONS = [
+  { key: 'peer_support', label: 'It\u2019s peer support, not clinical' },
+  { key: 'note_type',    label: 'Doesn\u2019t fit this type of note' },
+  { key: 'in_note',      label: 'It\u2019s already in the note' },
+  { key: 'other',        label: 'Other' }
+];
+function disputeReasonLabel(k) { var r = DISPUTE_REASONS.filter(function(x){ return x.key === k; })[0]; return r ? r.label : k; }
+var disputesAvailable = false;
+var myDisputes = {};       // noteId|issue -> { id, reason }
+function disputeKey(noteId, issue) { return String(noteId) + '|' + String(issue); }
+
+async function loadMyDisputes() {
+  if (!currentReviewer || !currentReviewer.id) { disputesAvailable = false; return; }
+  var res = await fetchAllRows(function(from, to) {
+    return sb.from('flag_disputes').select('id, note_id, issue_text, reason')
+      .eq('reviewer_id', currentReviewer.id).order('id', { ascending: true }).range(from, to);
+  });
+  if (res.error) { disputesAvailable = false; console.warn('Doesn\u2019t-apply feedback unavailable (run the flag_disputes SQL in SETUP.md?)', res.error); return; }
+  disputesAvailable = true;
+  myDisputes = {};
+  (res.data || []).forEach(function(d){ myDisputes[disputeKey(d.note_id, d.issue_text)] = { id: d.id, reason: d.reason }; });
+}
+
+function disputeControlHtml(noteId, issue) {
+  if (!disputesAvailable) return '';
+  var k = disputeKey(noteId, issue), d = myDisputes[k];
+  var attrs = ' data-note="' + escapeHtml(String(noteId)) + '" data-issue="' + escapeHtml(String(issue)) + '"';
+  if (d) return '<div class="ev-dispute done"' + attrs + '>You marked this doesn\u2019t apply: ' + escapeHtml(disputeReasonLabel(d.reason)) + ' &middot; <a href="#" class="ev-dispute-undo">Undo</a></div>';
+  return '<div class="ev-dispute"' + attrs + '><a href="#" class="ev-dispute-open">Doesn\u2019t apply?</a></div>';
+}
+
+document.addEventListener('click', async function(e) {
+  var el = e.target;
+  var box = el.closest && el.closest('.ev-dispute');
+  if (!box) return;
+  e.preventDefault();
+  var noteId = box.getAttribute('data-note'), issue = box.getAttribute('data-issue');
+  if (el.classList.contains('ev-dispute-open')) {
+    box.innerHTML = '<span class="ev-dispute-q">Why doesn\u2019t it apply?</span>'
+      + DISPUTE_REASONS.map(function(r){ return '<button type="button" class="ev-reason" data-reason="' + r.key + '">' + escapeHtml(r.label) + '</button>'; }).join('')
+      + '<a href="#" class="ev-dispute-cancel">Cancel</a>';
+    return;
+  }
+  if (el.classList.contains('ev-dispute-cancel')) { box.outerHTML = disputeControlHtml(noteId, issue); return; }
+  if (el.classList.contains('ev-reason')) {
+    var reason = el.getAttribute('data-reason');
+    box.querySelectorAll('button').forEach(function(b){ b.disabled = true; });
+    var note = noteByIdLocal(noteId) || {};
+    var res = await sb.from('flag_disputes').insert({
+      note_id: String(noteId), issue_text: issue, issue_tag: issueTag(issue) || null, reason: reason,
+      program: note.program || null, linkage_code: note.linkage_code || null, reviewer_name: currentReviewer.name
+    }).select('id').single();
+    if (res.error) {
+      alert('Could not save: ' + res.error.message);
+      box.outerHTML = disputeControlHtml(noteId, issue);
+      return;
+    }
+    myDisputes[disputeKey(noteId, issue)] = { id: res.data.id, reason: reason };
+    box.outerHTML = disputeControlHtml(noteId, issue);
+    leadershipLoaded = false;
+    return;
+  }
+  if (el.classList.contains('ev-dispute-undo')) {
+    var d = myDisputes[disputeKey(noteId, issue)];
+    if (!d) return;
+    var del = await sb.from('flag_disputes').delete().eq('id', d.id);
+    if (del.error) { alert('Could not undo: ' + del.error.message); return; }
+    delete myDisputes[disputeKey(noteId, issue)];
+    box.outerHTML = disputeControlHtml(noteId, issue);
+    leadershipLoaded = false;
+  }
+});
 
 var EV_TAG_LABEL = { past: 'past / history', setting: 'setting', close: 'close match', guess: 'closest sentence, best guess' };
 function evidenceHtml(ev, gradeLine) {
@@ -1016,7 +1120,7 @@ function evidenceHtml(ev, gradeLine) {
     return '<div class="ev-item ev-' + it.cls + '"><div class="ev-title">' + (it.label ? '<b>' + escapeHtml(it.label) + ':</b> ' : '') + escapeHtml(it.title) + '</div>'
       + (it.sub ? '<div class="ev-sub">' + escapeHtml(it.sub) + '</div>' : '')
       + (it.empty ? '<div class="ev-sub">' + escapeHtml(it.empty) + '</div>' : '')
-      + quotes + '</div>';
+      + quotes + (it.issue ? disputeControlHtml(it.noteId, it.issue) : '') + '</div>';
   }).join('');
   return '<div class="ev-box"><div class="nc-label">Why it flagged' + (gradeLine ? ' <span class="nc-score">' + escapeHtml(gradeLine) + '</span>' : '') + '</div>' + html + '</div>';
 }
@@ -1043,6 +1147,14 @@ function noteNumber(n) {
 function noteNumberLabel(n) {
   var s = noteNumber(n);
   return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(s) ? s.slice(0, 8) : s;
+}
+// What a reviewer sees as the note number. Only a real Pimsy note number is
+// shown as "Note #". Until the Pimsy Notes upload fills pimsy_note_number,
+// the card says so instead of showing the tracker's internal ID, which
+// managers were (reasonably) trying to match against Pimsy (12/4/26).
+function hasPimsyNumber(n) { return n.pimsy_note_number != null && n.pimsy_note_number !== ''; }
+function noteNumberDisplay(n) {
+  return hasPimsyNumber(n) ? 'Note #' + String(n.pimsy_note_number) : 'Pimsy note # pending';
 }
 function matchesNoteNumber(n, q) {
   q = String(q || '').trim().replace(/^#/, '').toLowerCase();
@@ -1083,19 +1195,29 @@ function collapseRegenerated(rows) {
   return out;
 }
 
-// ── RELEASED FOR REVIEW ONLY (12/1/26) ──
-// Managers only want notes the coach has released for review in Pimsy. That
-// status comes from Pimsy, so it needs pimsy_released_at filled in (SETUP.md).
-// Until at least one loaded note has it, nothing is hidden, so adding the
-// column early can't empty the tracker. Notes someone already acted on
-// (reviewed, escalated, referred) always stay visible.
+// ── RELEASED FOR REVIEW ONLY (12/1/26, narrowed 12/4/26) ──
+// Managers only want notes the coach has released for review in Pimsy. The
+// hourly Supabase job sync_pimsy_note_numbers() (SETUP.md) fills
+// pimsy_note_number and pimsy_released_at from the Pimsy Notes upload.
+// A note is hidden only when ALL of these are true:
+//   - its program has release dates coming in (Community first; other
+//     programs once the Data Hub sends theirs), and
+//   - it was found in Pimsy (has a Pimsy note #), and
+//   - it isn't released for review yet, and nobody has acted on it.
+// Notes not found in Pimsy stay visible (could be a client # typo or not
+// entered yet) and show "Pimsy note # pending".
 var RELEASE_FIELD = 'pimsy_released_at';
 var releaseGate = { active: false, hidden: 0 };
 function releasedOnly(rows) {
-  var active = rows.some(function(r){ return r[RELEASE_FIELD] != null && r[RELEASE_FIELD] !== ''; });
-  if (!active) return { rows: rows, active: false, hidden: 0 };
+  var has = function(r){ return r[RELEASE_FIELD] != null && r[RELEASE_FIELD] !== ''; };
+  var progs = {};
+  rows.forEach(function(r){ if (has(r)) progs[r.program || ''] = true; });
+  if (!Object.keys(progs).length) return { rows: rows, active: false, hidden: 0 };
   var kept = rows.filter(function(r){
-    return (r[RELEASE_FIELD] != null && r[RELEASE_FIELD] !== '') || r.reviewed || r.escalated || r.director_escalated || r.ur_referred;
+    if (has(r) || r.reviewed || r.escalated || r.director_escalated || r.ur_referred) return true;
+    if (!progs[r.program || '']) return true;
+    if (!hasPimsyNumber(r)) return true;
+    return false;
   });
   return { rows: kept, active: true, hidden: rows.length - kept.length };
 }
@@ -1385,6 +1507,7 @@ async function loadAndRenderDashboard() {
   // grade/refresh) shows a stuck placeholder that never actually reloads.
   patternsLoaded = false;
   leadershipLoaded = false;
+  archiveLoaded = false;
 
   renderShell(true);
 
@@ -1451,6 +1574,7 @@ async function loadAndRenderDashboard() {
     return;
   }
 
+  await loadMyDisputes();
   var rel = releasedOnly(collapseRegenerated(data || []));
   releaseGate = { active: rel.active, hidden: rel.hidden };
   allNotes = rel.rows;
@@ -1509,6 +1633,7 @@ function renderShell(loading) {
               <div class="filter-tab" data-filter="director_escalated">Director<span class="qcount" data-q="director_escalated"></span></div>
               <div class="filter-tab" data-filter="escalated">Clinical Director<span class="qcount" data-q="escalated"></span></div>
               <div class="filter-tab" data-filter="ur">Utilization Review<span class="qcount" data-q="ur"></span></div>
+              <div class="filter-tab" data-filter="approved" title="Notes you or another reviewer approved since ${TRACKER_START_LABEL}. Search by Note # or client to find one again.">Approved<span class="qcount" data-q="approved"></span></div>
               <div class="filter-tab" data-filter="all_flagged" title="Every flagged note in the date window, reviewed or not">All Flagged</div>
             </span>
             <span id="escTabs" class="fb-tabs" style="display:none">
@@ -1715,6 +1840,7 @@ function queueCount(q) {
     if (isHistorical(n)) return false; // archived notes live in the Archive tab
     if (q === 'unreviewed') return noteNeedsReview(n);
     if (q === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
+    if (q === 'approved') return n.reviewed && n.review_outcome === 'approved';
     if (q === 'director_escalated') return n.director_escalated && !n.director_escalated_ack;
     if (q === 'escalated') return n.escalated && !n.resolved;
     if (q === 'ur') return n.ur_referred && !n.ur_resolved;
@@ -1746,7 +1872,7 @@ function kpiRowHtml() {
     var arch = allNotes.filter(isHistorical);
     var openWork = arch.filter(function(n){ return (n.director_escalated && !n.director_escalated_ack) || (n.escalated && !n.resolved) || (n.ur_referred && !n.ur_resolved); }).length;
     return '<div class="kpi-row kpi-compact">'
-      + '<div class="kpi"><div class="lbl">Archived notes loaded (before ' + TRACKER_START_LABEL + ')</div><div class="val">' + arch.length.toLocaleString() + '</div></div>'
+      + '<div class="kpi"><div class="lbl">Archived notes (before ' + TRACKER_START_LABEL + ')</div><div class="val">' + (archiveLoaded ? arch.length.toLocaleString() : '&hellip;') + '</div></div>'
       + '<div class="kpi esc"><div class="lbl">Escalations / UR still open</div><div class="val">' + openWork + '</div></div>'
       + '</div>';
   }
@@ -1780,6 +1906,38 @@ var currentMode = 'flagged'; // flagged | escalated | team | archive | patterns 
 var LIST_PAGE_SIZE = 100;
 var listLimit = LIST_PAGE_SIZE;
 var patternsLoaded = false;
+var archiveLoaded = false, archiveLoading = false;
+
+// ARCHIVE: every note from the reviewer's own team(s) submitted before
+// TRACKER_START, all time (12/4/26, manager meeting). The main load only pulls
+// the date window, so the first visit to Archive fetches the rest of the
+// team's history and merges it in. Scope is the same roster scope as
+// everything else: managers see their team, directors their division.
+async function loadArchiveAll() {
+  if (archiveLoaded || archiveLoading) return;
+  archiveLoading = true;
+  var listEl = document.getElementById('notesList');
+  if (listEl) listEl.innerHTML = '<div class="loading-state">Loading your team\u2019s archived notes&hellip;</div>';
+  var startIso = new Date(TRACKER_START + 'T00:00:00').toISOString();
+  function q() {
+    return scopeNotesQuery(sb.from(TABLE).select('*').lt('created_at', startIso)
+      .order('created_at', { ascending: false }).order('id', { ascending: false }));
+  }
+  if (!q()) { archiveLoading = false; archiveLoaded = true; return; }
+  var res = await fetchAllRows(function(from, to){ return q().range(from, to); });
+  archiveLoading = false;
+  if (res.error) {
+    if (listEl) listEl.innerHTML = '<div class="empty-state"><p>Could not load the archive: ' + escapeHtml(res.error.message) + '</p></div>';
+    return;
+  }
+  var have = {};
+  allNotes.forEach(function(n){ have[String(n.id)] = true; });
+  var extra = collapseRegenerated((res.data || []).filter(function(n){ return !have[String(n.id)]; }));
+  allNotes = allNotes.concat(extra);
+  noteSimilarity = computeNoteSimilarity(allNotes);
+  archiveLoaded = true;
+  if (currentMode === 'archive') refreshNotesView();
+}
 var leadershipLoaded = false;
 
 function switchMode(mode) {
@@ -1801,7 +1959,7 @@ function switchMode(mode) {
   if (tl) {
     tl.style.display = (mode === 'team' || mode === 'archive') ? '' : 'none';
     tl.textContent = (mode === 'archive')
-      ? 'Archived: submitted before ' + TRACKER_START_LABEL + '. Not in any queue or count. Set the date window under Filters to All time to see older ones.'
+      ? 'All of your team\u2019s notes submitted before ' + TRACKER_START_LABEL + '. Not in any queue or count.'
       : (currentReviewer.isDirector ? 'All notes across your teams since ' + TRACKER_START_LABEL : 'All notes from your team since ' + TRACKER_START_LABEL);
   }
   if (isNotesView) listLimit = LIST_PAGE_SIZE;
@@ -1809,6 +1967,7 @@ function switchMode(mode) {
   if (gw) gw.style.display = (mode === 'flagged') ? '' : 'none';
   patternsEl.style.display = (mode === 'patterns') ? 'block' : 'none';
   leadershipEl.style.display = (mode === 'leadership') ? 'block' : 'none';
+  if (mode === 'archive' && !archiveLoaded) loadArchiveAll();
   if (mode === 'patterns' && !patternsLoaded) {
     patternsLoaded = true;
     loadCaseloadPatterns();
@@ -1846,6 +2005,7 @@ function renderNotesList() {
     if (currentFilter === 'all_flagged') return noteHasAnyFlag(n) && !isHistorical(n);
     if (currentFilter === 'unreviewed') return noteNeedsReview(n);
     if (currentFilter === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
+    if (currentFilter === 'approved') return n.reviewed && n.review_outcome === 'approved';
     if (currentFilter === 'director_escalated') return n.director_escalated;
     if (currentFilter === 'escalated') return n.escalated;
     if (currentFilter === 'ur') return n.ur_referred;
@@ -1981,16 +2141,16 @@ function bindCardActions(filtered) {
     if (rejectBtn) rejectBtn.onclick = function(){ rejectNote(note); };
 
     var escalateDirectorBtn = document.getElementById('escalateDirectorBtn_' + note.id);
-    if (escalateDirectorBtn) escalateDirectorBtn.onclick = function(){ escalateToDirector(note); };
+    if (escalateDirectorBtn) escalateDirectorBtn.onclick = function(){ note._alsoApprove = alsoApproveChecked(note.id); escalateToDirector(note); };
 
     var escalateClinicalBtn = document.getElementById('escalateClinicalBtn_' + note.id);
-    if (escalateClinicalBtn) escalateClinicalBtn.onclick = function(){ escalateToClinical(note); };
+    if (escalateClinicalBtn) escalateClinicalBtn.onclick = function(){ note._alsoApprove = alsoApproveChecked(note.id); escalateToClinical(note); };
 
     var escalateBothBtn = document.getElementById('escalateBothBtn_' + note.id);
-    if (escalateBothBtn) escalateBothBtn.onclick = function(){ escalateDirectorAndUR(note); };
+    if (escalateBothBtn) escalateBothBtn.onclick = function(){ note._alsoApprove = alsoApproveChecked(note.id); escalateDirectorAndUR(note); };
 
     var urBtn = document.getElementById('urBtn_' + note.id);
-    if (urBtn) urBtn.onclick = function(){ referToUtilizationReview(note); };
+    if (urBtn) urBtn.onclick = function(){ note._alsoApprove = alsoApproveChecked(note.id); referToUtilizationReview(note); };
 
     var urDoneBtn = document.getElementById('urDoneBtn_' + note.id);
     if (urDoneBtn) urDoneBtn.onclick = function(){ completeUtilizationReview(note); };
@@ -2012,6 +2172,14 @@ function bindCardActions(filtered) {
 
     var emailBtn = document.getElementById('emailBtn_' + note.id);
     if (emailBtn) emailBtn.onclick = function(){ emailProvider(note); };
+    var copyBtn = document.getElementById('copyBtn_' + note.id);
+    if (copyBtn) copyBtn.onclick = function(){ showCoachCopy(note); };
+    var copyAllBtn = document.getElementById('copyAllBtn_' + note.id);
+    if (copyAllBtn) copyAllBtn.onclick = function(){
+      var ta = document.getElementById('copyText_' + note.id);
+      copyText(ta.value).then(function(){ showToast('Copied. Paste it wherever you need it.'); },
+        function(){ ta.select(); showToast('Press Ctrl+C to copy the selected text.'); });
+    };
   });
 }
 
@@ -2130,7 +2298,7 @@ async function rejectNote(note) {
   }
 
   if (note.provider_email) {
-    var wantsEmail = confirm('Note sent back to the coach. Email ' + note.provider_email + ' now with what needs fixing?');
+    var wantsEmail = confirm('Note sent back to the coach. Email ' + note.provider_email + ' now with what needs fixing?\n\n(Cancel to skip. You can also use Copy text on the card to paste the message somewhere else.)');
     if (wantsEmail) emailProvider(Object.assign({}, note, { _rejectReason: reason }));
   }
   applyLocal([note.id], rejFields);
@@ -2157,6 +2325,20 @@ async function resolveDirectorName(note) {
   return directorName;
 }
 
+function alsoApproveChecked(id) { var c = document.getElementById('alsoApprove_' + id); return !!(c && c.checked); }
+// After an escalation saves: approve too if "Also approve" was ticked, then one toast.
+async function finishEscalation(note, msg) {
+  var also = note._alsoApprove; note._alsoApprove = false;
+  if (also && !note.reviewed) {
+    var r = await reviewAction([note.id], 'approve', { reason: isProvisionalChart(note) ? PROVISIONAL_APPROVE_REASON : null });
+    if (r.error) { showToast(msg + '. Approving didn\u2019t save: ' + r.error.message); return; }
+    applyLocal([note.id], r.fields);
+    showToast(msg + ' and approved', function(){ undoReview([note.id]); });
+    return;
+  }
+  showToast(msg);
+}
+
 async function escalateToDirector(note) {
   var btn = document.getElementById('escalateDirectorBtn_' + note.id);
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
@@ -2175,7 +2357,7 @@ async function escalateToDirector(note) {
     return;
   }
   applyLocal([note.id], dirFields);
-  showToast('Escalated to ' + (directorName || 'director'));
+  await finishEscalation(note, 'Escalated to ' + (directorName || 'director'));
 }
 
 // A director marks an "Escalate to Director" note as seen/handled. Separate
@@ -2213,7 +2395,7 @@ async function escalateToClinical(note) {
     return;
   }
   applyLocal([note.id], clinFields);
-  showToast('Escalated to the Clinical Director');
+  await finishEscalation(note, 'Escalated to the Clinical Director');
 }
 
 // ── UTILIZATION REVIEW: needs ur_* columns (SQL in SETUP.md). ──
@@ -2241,7 +2423,7 @@ async function escalateDirectorAndUR(note) {
   var u = await reviewAction([note.id], 'refer_ur', { reason: reason.trim() || null });
   if (u.error) { alert('Escalated to ' + (directorName || 'director') + ', but the Utilization Review referral did not save: ' + u.error.message); return; }
   applyLocal([note.id], u.fields);
-  showToast('Escalated to ' + (directorName || 'director') + ' and Utilization Review');
+  await finishEscalation(note, 'Escalated to ' + (directorName || 'director') + ' and Utilization Review');
 }
 
 async function referToUtilizationReview(note) {
@@ -2257,7 +2439,7 @@ async function referToUtilizationReview(note) {
     return;
   }
   applyLocal([note.id], urFields);
-  showToast('Referred to Utilization Review');
+  await finishEscalation(note, 'Referred to Utilization Review');
 }
 
 async function completeUtilizationReview(note) {
@@ -2387,20 +2569,40 @@ function updateScanStatus() {
   if (link) link.onclick = function(e){ e.preventDefault(); refreshNotesView(); };
 }
 
-function emailProvider(note) {
+// What to tell the coach for each kind of flag (manager meeting 12/2026:
+// include the example and a suggested correction in the email).
+var FIX_TIPS = {
+  Individualization: 'Write what this peer did, said or decided in this session, so the note couldn’t fit another client.',
+  'Goal Link': 'Name the ITP goal this work supports and the step or status toward it.',
+  Scope: 'Describe what the peer shared and what you did, without diagnosing, rating risk, or naming a therapy or technique.',
+  Progress: 'Say what changed since last time, good or bad: a step taken, a skill used, or a setback.',
+  Plan: 'Give a specific next step with a date, for example where and when you will meet and what you will do.',
+  Documentation: 'See the issue above and update the note.'
+};
+function coachFixLines(note) {
+  var ev = flagEvidence(note), out = [];
+  ev.items.forEach(function(it){
+    if (it.cls === 'muted' || it.cls === 'info') return;
+    var t = /Possible risk/.test(it.title || '') ? 'Possible safety concern in the note, not marked as a concern'
+          : /Coach reported a concern/.test(it.title || '') ? null : (it.label ? '[' + it.label + '] ' : '') + (it.title || '');
+    if (!t) return;
+    out.push('- ' + t.replace(/\s+--\s*(\(missing\)|["“].*["”])\s*$/, ''));
+    (it.hits || []).slice(0, 2).forEach(function(h){ out.push('  From the note (' + h.section + '): "' + h.text + '"'); });
+    var tip = /Possible risk/.test(it.title || '') ? 'Mark the concern in the note and document the safety follow-up.'
+            : /^Matches client/.test(it.title || '') ? 'Rewrite the note about this client’s session only.'
+            : /^Repeats this client/.test(it.title || '') ? 'Write what was different in this session instead of repeating the earlier note.'
+            : (FIX_TIPS[it.label] || '');
+    if (tip) out.push('  Suggested fix: ' + tip);
+  });
+  return out;
+}
+function coachMessage(note) {
   var msgEl = document.getElementById('emailMsg_' + note.id);
   var msg = msgEl ? msgEl.value.trim() : '';
-  var subject = 'Follow-up needed: ' + (note.client_number || 'note') + ', note #' + noteNumberLabel(note) + ' (' + (note.program || '') + ')';
-  var flagParts = [];
-  if (note.concern_flagged) flagParts.push('a self-reported concern flag');
-  if (note.itp_flagged) flagParts.push('an ITP flag');
-  if (note.ai_concern_flagged && !note.concern_flagged) flagParts.push('a possible safety concern in the narrative');
-  if (isDocQualityFlag(note)) flagParts.push('a documentation review grade of ' + note.compliance_grade);
-  if (noteSimilarity[note.id] && noteSimilarity[note.id].length) flagParts.push('language that closely matches another of your notes');
-  var flagLine = flagParts.length ? (', which has ' + flagParts.join(' and ')) : '';
+  var subject = 'Follow-up needed: ' + (note.client_number || 'note') + (hasPimsyNumber(note) ? ', note #' + note.pimsy_note_number : '') + ' (' + (note.program || '') + ')';
   var dateStr = note.session_date ? new Date(note.session_date + 'T00:00:00').toLocaleDateString() : 'an unspecified date';
-  var reasonLine = note._rejectReason ? ('This note was reviewed and needs revision. What to fix: ' + note._rejectReason + '\n\n') : '';
-
+  var reason = note._rejectReason || (note.reviewed && note.review_outcome === 'rejected' ? note.reject_reason : '');
+  var fixes = coachFixLines(note);
   var noteTextBlock = '';
   if (note.description_text || note.assessment_text || note.plan_text) {
     noteTextBlock = '--- NOTE TEXT (for reference) ---\n\n'
@@ -2409,17 +2611,41 @@ function emailProvider(note) {
       + 'Plan:\n' + (note.plan_text || '(not saved)') + '\n\n'
       + '--- END NOTE TEXT ---\n\n';
   }
-
   var body = 'Hi,\n\n'
     + 'I was reviewing notes and wanted to follow up on the note for client ' + (note.client_number || '(no client number)')
-    + ' in ' + (note.program || 'your program') + ', session date ' + dateStr + flagLine + '.\n\n'
-    + reasonLine + (msg ? (msg + '\n\n') : '')
+    + (hasPimsyNumber(note) ? ' (Pimsy note #' + note.pimsy_note_number + ')' : '')
+    + ' in ' + (note.program || 'your program') + ', session date ' + dateStr + '.\n\n'
+    + (reason ? 'What to fix: ' + reason + '\n\n' : '')
+    + (msg ? msg + '\n\n' : '')
+    + (fixes.length ? 'What was flagged, with suggested fixes:\n' + fixes.join('\n') + '\n\n' : '')
     + noteTextBlock
     + 'Could you take another look at this note in Pimsy when you get a chance?\n\n'
     + 'Thanks,\n' + (currentReviewer ? currentReviewer.name : '');
-  var mailto = 'mailto:' + encodeURIComponent(note.provider_email)
-    + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
-  window.location.href = mailto;
+  return { subject: subject, body: body };
+}
+function emailProvider(note) {
+  var m = coachMessage(note);
+  window.location.href = 'mailto:' + encodeURIComponent(note.provider_email)
+    + '?subject=' + encodeURIComponent(m.subject) + '&body=' + encodeURIComponent(m.body);
+}
+// Copy instead of email (manager meeting 12/2026): shows the same message in an
+// editable box so a manager can copy all of it, or select just part, and paste
+// it into Teams, a text, or another email.
+function showCoachCopy(note) {
+  var box = document.getElementById('copyBox_' + note.id), ta = document.getElementById('copyText_' + note.id);
+  if (!box || !ta) return;
+  var m = coachMessage(note);
+  ta.value = 'Subject: ' + m.subject + '\n\n' + m.body;
+  box.style.display = '';
+  ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0;
+}
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  return new Promise(function(res, rej){
+    var t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select();
+    try { document.execCommand('copy') ? res() : rej(new Error('copy failed')); } catch (e) { rej(e); } finally { t.remove(); }
+  });
 }
 
 // Short, plain-language reasons this note is flagged -- the one line a
@@ -2501,21 +2727,34 @@ function renderNoteCard(note) {
     : '<div class="nc-section"><p class="no-note-text">No note text was saved for this entry — review the source note in Pimsy.</p></div>';
   var emailHtml = note.provider_email
     ? '<div class="nc-section"><div class="nc-label">Message the coach (optional)</div><textarea class="nc-textarea" id="emailMsg_' + note.id + '" placeholder="e.g. Can you take another look at the Plan section?"></textarea>'
-      + '<button class="nc-btn ghost" id="emailBtn_' + note.id + '">Email ' + escapeHtml(coachName(note.provider_email)) + '</button></div>'
+      + '<div class="nc-copyrow"><button class="nc-btn ghost" id="emailBtn_' + note.id + '">Email ' + escapeHtml(coachName(note.provider_email)) + '</button>'
+      + '<button class="nc-btn ghost" id="copyBtn_' + note.id + '" title="Show the message so you can copy all or part of it">Copy text</button></div>'
+      + '<div id="copyBox_' + note.id + '" style="display:none;margin-top:8px"><div class="nc-label">Edit, select any part, or copy all</div>'
+      + '<textarea class="nc-textarea" id="copyText_' + note.id + '" rows="12"></textarea>'
+      + '<button class="nc-btn" id="copyAllBtn_' + note.id + '">Copy all</button></div></div>'
     : '';
 
   // ── Action bar: two primary actions, escalations tucked in a menu.
+  // Approve and escalate (12/4/26, manager meeting): the Escalate menu stays
+  // available after a note is approved, and on an open note it has an "Also
+  // approve" box, so a manager can sign off on the documentation and still
+  // send the concern up in one step.
   var acts = '';
+  var escItems = ''
+    + (note.director_escalated ? '' : '<button class="nc-menu-item" id="escalateDirectorBtn_' + note.id + '">To Director</button>')
+    + (note.escalated ? '' : '<button class="nc-menu-item" id="escalateClinicalBtn_' + note.id + '">To Clinical Director</button>')
+    + (note.ur_referred ? '' : '<button class="nc-menu-item" id="urBtn_' + note.id + '">To Utilization Review</button>')
+    + ((note.director_escalated || note.ur_referred) ? '' : '<button class="nc-menu-item" id="escalateBothBtn_' + note.id + '">To Director + Utilization Review</button>');
+  var escMenu = escItems
+    ? '<details class="nc-menu"><summary class="nc-btn ghost">Escalate ▾</summary><div class="nc-menu-pop">'
+      + (note.reviewed ? '' : '<label class="nc-menu-check"><input type="checkbox" id="alsoApprove_' + note.id + '"/> Also approve the note</label>')
+      + escItems + '</div></details>'
+    : '';
   if (!note.reviewed) {
-    var escItems = ''
-      + (note.director_escalated ? '' : '<button class="nc-menu-item" id="escalateDirectorBtn_' + note.id + '">To Director</button>')
-      + (note.escalated ? '' : '<button class="nc-menu-item" id="escalateClinicalBtn_' + note.id + '">To Clinical Director</button>')
-      + (note.ur_referred ? '' : '<button class="nc-menu-item" id="urBtn_' + note.id + '">To Utilization Review</button>')
-      + ((note.director_escalated || note.ur_referred) ? '' : '<button class="nc-menu-item" id="escalateBothBtn_' + note.id + '">To Director + Utilization Review</button>');
     acts += '<button class="nc-btn approve" id="approveBtn_' + note.id + '">Approve</button>'
-      + '<button class="nc-btn send" id="rejectBtn_' + note.id + '">Send back to coach</button>'
-      + (escItems ? '<details class="nc-menu"><summary class="nc-btn ghost">Escalate ▾</summary><div class="nc-menu-pop">' + escItems + '</div></details>' : '');
+      + '<button class="nc-btn send" id="rejectBtn_' + note.id + '">Send back to coach</button>';
   }
+  acts += escMenu;
   if (note.director_escalated && !note.director_escalated_ack) acts += '<button class="nc-btn ghost" id="ackDirectorBtn_' + note.id + '">Acknowledge escalation</button>';
   if (note.ur_referred && !note.ur_resolved) acts += '<button class="nc-btn ghost" id="urDoneBtn_' + note.id + '">Mark UR complete</button>';
   acts += '<button class="nc-btn link collapse-toggle-lite" id="collapseToggle_' + note.id + '">Review note ▾</button>';
@@ -2525,7 +2764,7 @@ function renderNoteCard(note) {
       <div class="nc-head">
         ${(!note.reviewed && currentMode === 'flagged') ? '<input type="checkbox" class="nc-check" data-id="' + escapeHtml(String(note.id)) + '"' + (selectedIds[note.id] ? ' checked' : '') + ' title="Select for bulk approve"/>' : ''}
         <div class="nc-main">
-          <div class="nc-title"><span class="client">${escapeHtml(note.client_number || 'No client #')}</span><span class="nc-dot">·</span><span class="nc-num" title="Note number${note.pimsy_note_number ? ' (Pimsy)' : ''}">Note #${escapeHtml(noteNumberLabel(note))}</span><span class="nc-dot">·</span>${escapeHtml(note.program || '—')}<span class="nc-dot">·</span>${dateStr}${note.created_at ? '<span class="nc-dot">·</span><span title="Released for review (submitted)">Released ' + new Date(note.created_at).toLocaleDateString() + '</span>' : ''}</div>
+          <div class="nc-title"><span class="client">${escapeHtml(note.client_number || 'No client #')}</span><span class="nc-dot">·</span><span class="nc-num${hasPimsyNumber(note) ? '' : ' pending'}" title="${hasPimsyNumber(note) ? 'Pimsy note number' : 'The Pimsy note number appears once the Pimsy Notes upload is connected. Tracker ID: ' + escapeHtml(noteNumberLabel(note))}">${escapeHtml(noteNumberDisplay(note))}</span><span class="nc-dot">·</span>${escapeHtml(note.program || '—')}<span class="nc-dot">·</span>${dateStr}${note.created_at ? '<span class="nc-dot">·</span><span title="Released for review (submitted)">Released ' + new Date(note.created_at).toLocaleDateString() + '</span>' : ''}</div>
           ${note._copies ? '<div class="nc-sub" title="The DAP note tool saves a copy every time Generate is clicked">Generated ' + (note._copies + 1) + ' times for this client and date. Showing the latest.</div>' : ''}
           <div class="nc-sub"><span title="${escapeHtml(note.provider_email || '')}">${escapeHtml(coachName(note.provider_email))}</span>${note.provider_email ? ' · ' + escapeHtml(managerFor(note.provider_email)) : ''}</div>
         </div>
@@ -2870,7 +3109,7 @@ function patternNotesHtml(r) {
     var riskHtml = risk.slice(0, 3).map(function(h){ return '<div class="ev-quote"><span class="ev-sec">' + escapeHtml(h.section) + '</span>' + h.html + (h.tag === 'past' ? ' <span class="ev-tag ev-tag-past">past / history</span>' : '') + '</div>'; }).join('');
     var text = noteSections(n).map(function(sec){ return '<div class="nc-note-h">' + sec[0] + '</div><p>' + highlightSection(sec[1], sec[0], marks) + '</p>'; }).join('');
     return '<div class="pn-item">'
-      + '<div class="pn-head"><b>Note #' + escapeHtml(noteNumberLabel(n)) + '</b> · ' + date + ' · ' + escapeHtml(coachName(n.provider_email)) + '</div>'
+      + '<div class="pn-head"><b>' + escapeHtml(noteNumberDisplay(n)) + '</b> · ' + date + ' · ' + escapeHtml(coachName(n.provider_email)) + '</div>'
       + (facts.length ? '<div class="pn-facts">' + facts.join('<span class="pn-sep"></span>') + '</div>' : '')
       + riskHtml
       + (text ? '<details class="pn-text"><summary>Read the note</summary><div class="nc-note">' + text + '</div></details>' : '<div class="ev-sub">No note text was saved. Check the note in Pimsy.</div>')
@@ -3011,6 +3250,15 @@ async function loadLeadershipDashboard() {
   if (textRes.error) console.warn('Could not load note text for repetitive-language check', textRes.error);
   else simMap = computeNoteSimilarity(textRes.data || []);
 
+  // Flag Feedback (org-wide only): every "doesn't apply" mark, for the monthly rule review.
+  allDisputes = null;
+  if (currentReviewer.role === 'org_wide' && disputesAvailable) {
+    var dRes = await fetchAllRows(function(from, to) {
+      return sb.from('flag_disputes').select('id, note_id, issue_text, issue_tag, reason, program, linkage_code, reviewer_name, created_at')
+        .order('id', { ascending: true }).range(from, to);
+    });
+    if (!dRes.error) allDisputes = dRes.data || [];
+  }
   renderLeadershipDashboard(notesRes.data || [], sliRows, utilSinceStr, sliHistoryByClient, simMap, coachSinceStr);
 }
 
@@ -3527,6 +3775,8 @@ function renderUtilizationHtml(rows) {
 }
 
 var leadershipSubTab = 'utilization';
+var allDisputes = null;        // org-wide only, for Flag Feedback
+var feedbackPeriod = '30';     // '30' = last 30 days, 'all' = since start, or 'YYYY-MM'
 var leadershipData = null; // cached computed sections so switching sub-tabs doesn't recompute
 
 function renderLeadershipDashboard(notes, sliRows, utilSinceStr, sliHistoryByClient, simMap, coachSinceStr) {
@@ -3537,6 +3787,7 @@ function renderLeadershipDashboard(notes, sliRows, utilSinceStr, sliHistoryByCli
   var currentNotes = notes.filter(function(n){ return !isHistorical(n); });
   var coachingNotes = currentNotes.filter(function(n){ return !coachSinceStr || (n.session_date && n.session_date >= coachSinceStr); });
   leadershipData = {
+    currentNotes: currentNotes,
     trend: computeMonthlyTrend(currentNotes),
     scorecard: computeProviderScorecard(coachingNotes, simMap || {}),
     escStats: computeEscalationStats(notes),
@@ -3556,6 +3807,7 @@ function renderLeadershipDashboard(notes, sliRows, utilSinceStr, sliHistoryByCli
       <div class="mode-tab lead-sub-tab" data-leadtab="escalations">Escalations${openEscCount ? ' <span class="count">' + openEscCount + '</span>' : ''}</div>
       <div class="mode-tab lead-sub-tab" data-leadtab="compliance">Compliance${complianceFlagCount ? ' <span class="count">' + complianceFlagCount + '</span>' : ''}</div>
       <div class="mode-tab lead-sub-tab" data-leadtab="providers">Provider Coaching${providerSupportCount ? ' <span class="count">' + providerSupportCount + '</span>' : ''}</div>
+      ${allDisputes ? '<div class="mode-tab lead-sub-tab" data-leadtab="feedback">Flag Feedback' + (allDisputes.length ? ' <span class="count">' + allDisputes.length + '</span>' : '') + '</div>' : ''}
     </div>
     <div class="lead-note" style="margin-bottom:16px;">Safety Trend, Compliance and Provider Coaching count notes submitted on or after ${TRACKER_START_LABEL}. Older notes are archived and don't count.</div>
     <div id="leadSubContent"></div>
@@ -3570,6 +3822,76 @@ function renderLeadershipDashboard(notes, sliRows, utilSinceStr, sliHistoryByCli
   });
 
   renderLeadershipSubContent();
+}
+
+// ── FLAG FEEDBACK REPORT (12/4/26) ──
+// Groups "doesn't apply" marks by standard and program, against how often the
+// grader raised that standard for that program in the same period, so a rule
+// is judged by its rate across several reviewers, not one person's opinion.
+var FEEDBACK_REVIEW = { minDisputes: 5, minReviewers: 2, minRate: 0.25 };
+function inFeedbackPeriod(dateStr) {
+  if (!dateStr) return false;
+  var d = new Date(dateStr);
+  if (feedbackPeriod === 'all') return true;
+  if (feedbackPeriod === '30') return (Date.now() - d.getTime()) <= 30 * 86400000;
+  return d.toLocaleDateString('en-CA').slice(0, 7) === feedbackPeriod;
+}
+function renderFlagFeedbackHtml(currentNotes) {
+  var all = allDisputes || [];
+  var months = {};
+  all.forEach(function(x){ if (x.created_at) months[new Date(x.created_at).toLocaleDateString('en-CA').slice(0, 7)] = true; });
+  var monthKeys = Object.keys(months).sort().reverse();
+  var picker = '<div class="scorecard-toolbar"><label for="feedbackPeriodSelect">Period</label><select class="range-select" id="feedbackPeriodSelect">'
+    + '<option value="30"' + (feedbackPeriod === '30' ? ' selected' : '') + '>Last 30 days</option>'
+    + monthKeys.map(function(m){ return '<option value="' + m + '"' + (feedbackPeriod === m ? ' selected' : '') + '>' + escapeHtml(monthLabel(m)) + '</option>'; }).join('')
+    + '<option value="all"' + (feedbackPeriod === 'all' ? ' selected' : '') + '>Since ' + TRACKER_START_LABEL + '</option></select></div>';
+  var list = all.filter(function(x){ return inFeedbackPeriod(x.created_at); });
+  if (!list.length) return picker + '<p class="lead-note">No &ldquo;doesn&rsquo;t apply&rdquo; marks in this period yet.</p>';
+
+  // Times each standard was raised (counted issues), by program, on notes in the period.
+  var raised = {};
+  (currentNotes || []).forEach(function(n){
+    if (!n.session_date || !inFeedbackPeriod(n.session_date + 'T12:00:00')) return;
+    var prog = n.program || '(no program)';
+    countedIssues(n).forEach(function(i){ var k = issueTheme(i) + '|' + prog; raised[k] = (raised[k] || 0) + 1; });
+  });
+
+  var groups = {}, byReviewer = {};
+  list.forEach(function(x){
+    var theme = issueTheme(x.issue_text), prog = x.program || '(no program)', k = theme + '|' + prog;
+    var g = groups[k] = groups[k] || { theme: theme, program: prog, n: 0, reviewers: {}, reasons: {}, examples: [] };
+    g.n++;
+    g.reviewers[x.reviewer_name || '?'] = true;
+    g.reasons[x.reason] = (g.reasons[x.reason] || 0) + 1;
+    if (g.examples.length < 5) g.examples.push(stripIssueTag(x.issue_text) + (x.linkage_code ? ' (' + x.linkage_code + ')' : ''));
+    byReviewer[x.reviewer_name || '?'] = (byReviewer[x.reviewer_name || '?'] || 0) + 1;
+  });
+  var rows = Object.keys(groups).map(function(k){ var g = groups[k]; g.raised = raised[k] || 0; g.rate = g.raised ? g.n / g.raised : null; g.nRev = Object.keys(g.reviewers).length;
+    g.flagForReview = g.n >= FEEDBACK_REVIEW.minDisputes && g.nRev >= FEEDBACK_REVIEW.minReviewers && (g.rate === null || g.rate >= FEEDBACK_REVIEW.minRate); return g; })
+    .sort(function(a, b){ return (b.flagForReview - a.flagForReview) || (b.n - a.n); });
+
+  var table = '<div class="table-scroll"><table class="lead-table compact"><thead><tr><th>Standard</th><th>Program</th><th>Marked</th><th>Raised</th><th>Rate</th><th>Reviewers</th><th>Reasons</th></tr></thead><tbody>'
+    + rows.map(function(g){
+      return '<tr class="' + (g.flagForReview ? 'high-risk' : '') + '">'
+        + '<td>' + escapeHtml(COACHING_THEMES[g.theme] || g.theme) + (g.flagForReview ? '<div class="reason-list">Review this rule</div>' : '')
+        + '<details class="fb-examples"><summary>Examples</summary><ul>' + g.examples.map(function(e){ return '<li>' + escapeHtml(e) + '</li>'; }).join('') + '</ul></details></td>'
+        + '<td>' + escapeHtml(g.program) + '</td>'
+        + '<td class="num">' + g.n + '</td>'
+        + '<td class="num">' + (g.raised || '&mdash;') + '</td>'
+        + '<td class="num">' + (g.rate === null ? '&mdash;' : Math.round(g.rate * 100) + '%') + '</td>'
+        + '<td class="num">' + g.nRev + '</td>'
+        + '<td class="focus-cell">' + DISPUTE_REASONS.filter(function(r){ return g.reasons[r.key]; }).map(function(r){ return escapeHtml(r.label) + ' (' + g.reasons[r.key] + ')'; }).join('<br/>') + '</td>'
+        + '</tr>';
+    }).join('') + '</tbody></table></div>';
+
+  var total = list.length;
+  var revRows = Object.keys(byReviewer).sort(function(a, b){ return byReviewer[b] - byReviewer[a]; }).map(function(r){
+    return '<tr><td>' + escapeHtml(r) + '</td><td class="num">' + byReviewer[r] + '</td><td class="num">' + Math.round(byReviewer[r] / total * 100) + '%</td></tr>';
+  }).join('');
+  var revTable = '<div class="lead-section-title" style="font-size:15px;margin-top:20px;">By reviewer</div>'
+    + '<div class="lead-section-sub">If one reviewer accounts for most marks, that\u2019s a supervision conversation rather than a rule change.</div>'
+    + '<table class="lead-table compact"><thead><tr><th>Reviewer</th><th>Marked</th><th>Share</th></tr></thead><tbody>' + revRows + '</tbody></table>';
+  return picker + table + revTable;
 }
 
 function renderLeadershipSubContent() {
@@ -3623,8 +3945,19 @@ function renderLeadershipSubContent() {
       </div>
     `;
   }
+  else if (leadershipSubTab === 'feedback') {
+    html = `
+      <div class="lead-section">
+        <div class="lead-section-title">Flag Feedback</div>
+        <div class="lead-section-sub">Documentation issues reviewers marked &ldquo;doesn&rsquo;t apply,&rdquo; for the monthly rule review. Highlighted rows meet the review bar: ${FEEDBACK_REVIEW.minDisputes}+ marks from ${FEEDBACK_REVIEW.minReviewers}+ reviewers, and ${Math.round(FEEDBACK_REVIEW.minRate * 100)}%+ of the times that standard was raised for that program. Marking doesn&rsquo;t change a note&rsquo;s flag; rule changes happen only after this review.</div>
+        ${renderFlagFeedbackHtml(d.currentNotes)}
+      </div>
+    `;
+  }
   el.innerHTML = html;
   if (leadershipSubTab === 'providers') bindProviderScorecard();
+  var fp = document.getElementById('feedbackPeriodSelect');
+  if (fp) fp.onchange = function(){ feedbackPeriod = fp.value; renderLeadershipSubContent(); };
   var gb = document.getElementById('gradeBatchBtn');
   if (gb) gb.onclick = gradeNextBatch;
 }
