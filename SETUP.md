@@ -163,24 +163,7 @@ The rules match the grader's wording, so they're approximate. They're there to c
 **Needs Brandon's sign-off:** these are documentation-policy calls, not something the tool should decide on its own. Confirm each rule (with Muneera for the scope ones) before telling managers it's live.
 
 ### Released for review only
-The tracker hides notes that haven't been released for review in Pimsy, once the release date exists. Notes someone already acted on (reviewed, escalated, referred) always stay. The scan line says how many are hidden. Nothing is hidden until at least one note has the date, so adding the columns early is safe.
-
-```sql
-alter table dap_note_analytics
-  add column if not exists pimsy_note_number text,
-  add column if not exists pimsy_released_at timestamptz;
-```
-
-**Still to build:** something has to fill these two columns. The Data & Staff Hub's Pimsy Notes upload already reads the export, so it's the natural place: match each Pimsy row to its `dap_note_analytics` row (client # digits + service date + provider email) and write the note number and released date. Send that file and it can be added.
-When that's live, run this once so the notes already in the tracker don't disappear:
-
-```sql
--- Only after the Pimsy upload is filling pimsy_released_at.
-update dap_note_analytics set pimsy_released_at = created_at
-where pimsy_released_at is null and created_at < now();
-```
-
-The `grade-notes` function should also skip notes with no `pimsy_released_at`, so it isn't paying to grade drafts.
+Replaced on 12/4/26. See "Pimsy note numbers and released for review" at the end of this file. Don't run the old backfill SQL that used to be here (it set every note as released).
 
 ### Grader rubric changes (edge/grade-notes/index.ts)
 Not in this repo pass. Add to the rubric prompt:
@@ -226,4 +209,85 @@ Debra's "risk because it was in a hospital" and "past thoughts of harm" flags co
 - The caller check was already in place: only the cron job or a signed-in reviewer can run it. That closes the earlier "Still open" item about checking callers against `reviewers`.
 
 Still to confirm (Privacy Officer): the `ANTHROPIC_API_KEY` secret belongs to the Anthropic account covered by the BAA.
+
+### "Doesn't apply" feedback (12/4/26)
+Under each documentation issue on a card there's a **Doesn't apply?** link. One click opens a 4-option pick list:
+- It's peer support, not clinical
+- Doesn't fit this type of note
+- It's already in the note
+- Other
+
+Marking doesn't change the note's flag or grade: the reviewer still approves or sends back as usual. Risk flags never get the link. Org-wide reviewers see a **Flag Feedback** tab on the Leadership Dashboard, for the monthly rule review:
+- **Rows:** marks grouped by standard and program, against how often that standard was raised.
+- **Shown for each row:** the number of different reviewers, the reasons, and example issue text.
+- **Review this rule:** highlights rows with 5+ marks from 2+ reviewers at a 25%+ rate (`FEEDBACK_REVIEW` in `index.html`).
+- **By reviewer:** a table showing who marks the most.
+
+**Monthly review group:** Brandon, Sarah Neff and Muneera Novak. All three are org-wide reviewers, so all three see the Flag Feedback tab. Rule changes they agree on go into the grader rubric (`edge/grade-notes/index.ts`), `NOT_COUNTED_RULES` in `index.html`, and the manager cheat sheet.
+
+Run once in the Supabase SQL Editor. Until then, the link doesn't show:
+
+```sql
+create table if not exists flag_disputes (
+  id bigint generated always as identity primary key,
+  note_id text not null,
+  issue_text text not null,
+  issue_tag text,
+  reason text not null check (reason in ('peer_support','note_type','in_note','other')),
+  program text,
+  linkage_code text,
+  reviewer_id uuid not null default auth.uid() references reviewers(id),
+  reviewer_name text,
+  created_at timestamptz not null default now(),
+  unique (note_id, issue_text, reviewer_id)
+);
+alter table flag_disputes enable row level security;
+
+-- Any reviewer can add and undo their own marks.
+create policy "reviewers add own disputes" on flag_disputes for insert
+  with check (reviewer_id = auth.uid() and exists (select 1 from reviewers where id = auth.uid()));
+create policy "reviewers remove own disputes" on flag_disputes for delete
+  using (reviewer_id = auth.uid());
+-- Reviewers see their own marks; org-wide reviewers see everyone's (for the monthly report).
+create policy "read own or org-wide" on flag_disputes for select
+  using (reviewer_id = auth.uid() or exists (select 1 from reviewers where id = auth.uid() and role = 'org_wide'));
+
+grant select, insert, delete on flag_disputes to authenticated;
+```
+
+### Note numbers (12/4/26)
+Cards no longer show the tracker's internal ID as "Note #". Managers were trying to match it against Pimsy, and it never would. Until the Pimsy Notes upload fills `pimsy_note_number`, cards say **Pimsy note # pending**, with the internal ID in the tooltip. The Note # box still finds notes by either number.
+
+### Manager meeting changes (12/4/26)
+- **Approve and escalate.** The Escalate menu now has an **Also approve the note** box on open notes, so a manager can approve the documentation and send the concern up in one step. The toast reads, for example, "Escalated to the Clinical Director and approved," with Undo for the approval. The Escalate menu also stays available on notes that are already approved.
+- **Archive has the team's full history.** The first time someone opens Archive, it loads every note from their own team(s) submitted before 11/23/26, all time, not just the date window. It uses the same roster scope: managers see their team, directors their division, org-wide everything.
+
+Check after deploying: if escalating an already-approved note shows an error, the `review_note_action` database function is refusing escalations on reviewed notes. Send me the error and the function can be adjusted.
+
+## Pimsy note numbers and "released for review" (12/4/26)
+
+Nothing new to upload. The Data & Staff Hub already saves each Pimsy Notes upload in Supabase. Run `pimsy-note-sync.sql` once in the Supabase SQL editor. It adds an hourly job, `sync_pimsy_note_numbers()`, that:
+
+- Fills `pimsy_note_number` by matching each Pimsy note to the DAP note on client # digits, service date and provider. It also uses the U-code or G-code when one is present. If two Pimsy notes could be the same DAP note, it skips that note rather than guess.
+- Fills `pimsy_released_at` from the Released For Review date. For now this covers Community only, because it comes from the Manager Scorecard copy of the upload. Other programs need a small Data Hub change that saves the release date with each note (field `r`).
+- Returns counts. `tracker_notes_not_found_in_pimsy` is usually a client # typo, a different service date, or a note not yet entered in Pimsy.
+
+Tracker rule: a note is hidden only if its program has release dates coming in, it was found in Pimsy, it isn't released yet, and nobody has acted on it. Notes that weren't found in Pimsy stay visible and show "Pimsy note # pending".
+
+The Klipfolio exports have no Note # or release date, so they can't be used for this.
+
+## Flagger meeting recap changes (12/4/26)
+- **Approved tab** in the Review Queue: every note approved since 11/23/26, searchable by Note # or client. Older notes stay in Archive.
+- **Coach messages:** `coachMessage()` builds the email body with each flag, up to two sentences from the note, and a suggested fix (`FIX_TIPS`). **Copy text** next to Email shows the same message in an editable box with **Copy all**.
+- **Never counted** (`NOT_COUNTED_RULES`): stages of change in any standard (`stage_of_change`); case management skills (`case_mgmt_skills`); peer support language (`peer_language`). The last two never excuse issues that match `CLINICAL_ACT_RE` (diagnosing, assessing symptoms or risk, CBT/DBT/EMDR, therapy, treatment plans).
+- **Grader** (`edge/grade-notes/index.ts`): the same three rules added to SCOPE OF PRACTICE. Redeploy in Supabase.
+- **Safety scan** (`dap-note.html`): EMOTIONAL WARNING SIGNS section (hopeless, burden, trapped, can't go on, saying goodbye, giving things away, sudden calm). The tracker highlights these words under Why it flagged.
+- **Still to do:** renewal email and copy in the Managers Hub (needs that hub's file).
+
+### Matching update (12/4/26, after the first real run)
+First run: 7,338 notes matched. The unmatched-reasons check (`pimsy-unmatched-reasons.sql`) showed most unmatched notes were sessions after the last Pimsy upload. Changes:
+- **Service note wins:** when a coach has a visit note and a phone, outreach or admin note for the same client and day, the visit note is used.
+- **Near-date pass:** a DAP note whose session date is 1–3 days off from Pimsy matches the closest unclaimed Pimsy note for the same client and staff. It skips the note if two are equally close or two DAP notes want the same Pimsy note. The result shows `matched_by_near_date`.
+- **DAP tool:** Client Number must include the number (3+ digits) when entered. U1, U2, G and Hospital may still leave it blank, because a chart may not exist yet.
+- **Upload Pimsy Notes at least weekly**, so new notes can match.
 
