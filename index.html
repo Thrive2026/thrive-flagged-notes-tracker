@@ -3,12 +3,13 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>Flagged Notes Tracker — Thrive Peer Support Services</title>
+<title>Flagged Notes Tracker — Thrive Peer Recovery Services</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://thrive-hub.onrender.com/shared/thrive-account-menu.js"></script>
+<script src="https://thrive-hub.onrender.com/shared/thrive-feedback.js" data-hub="Flagged Notes Tracker" defer></script>
 <style>
 :root{
   --thrive-blue:#3c50a0; --thrive-blue-deep:#283c8c; --thrive-blue-dark:#1a2861;
@@ -28,9 +29,13 @@ body{font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--bg);color
 ::-webkit-scrollbar-thumb{background:var(--rule-strong);border-radius:1px}
 
 .topbar{background:linear-gradient(95deg, var(--thrive-blue-deep) 0%, var(--thrive-blue) 100%);color:#f5f1e8;padding:14px 28px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border-bottom:3px solid var(--thrive-yellow);position:sticky;top:0;z-index:100;}
-.topbar .badge{font-family:'Fraunces',serif;font-style:italic;font-size:16px;color:#fff;font-weight:400;}
+.topbar .badge{font-family:'Fraunces',serif;font-style:italic;font-size:16px;color:#fff;font-weight:400;padding-left:0;}
 .topbar .badge .sep{color:rgba(255,255,255,.4);font-style:normal;margin:0 8px;}
 .topbar .badge .sub{font-family:'IBM Plex Mono',monospace;font-style:normal;font-size:11px;letter-spacing:.08em;color:#cdd4f0;text-transform:uppercase;}
+.topbar .hub-back{display:inline-block;font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:.04em;color:#cdd4f0;text-decoration:none;margin-bottom:3px;}
+.topbar .hub-back:hover{color:#fff;}
+.topbar .who .ta-wrap,.topbar .who .tfb-btn{vertical-align:middle;}
+@media (max-width:640px){.topbar{flex-wrap:wrap;padding:12px 16px;}.topbar .badge .sub{display:block;margin-top:2px;}.topbar .who{text-align:left;}}
 .topbar .who{font-size:12.5px;color:#dde3f7;text-align:right;line-height:1.5;}
 .topbar .who strong{color:#fff;font-weight:600;}
 .topbar .who .scope{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:#aab4e0;}
@@ -1664,7 +1669,7 @@ function renderShell(loading) {
   var open = allNotes.filter(function(n){ return !n.reviewed; });
   app.innerHTML = `
     <div class="topbar">
-      <span class="badge">Thrive<span class="sep">/</span>Flagged Notes Tracker <span class="sub">&middot; Utilization Management &amp; Oversight</span></span>
+      <div><a class="hub-back" href="https://thrive-hub.onrender.com/" title="Back to all Thrive hubs">&larr; Thrive Services Hub</a><br><span class="badge">Thrive<span class="sep">/</span>Flagged Notes Tracker <span class="sub">&middot; Utilization Management &amp; Oversight</span></span></div>
       <div class="who">
         <div class="scope">${escapeHtml(scopeLabel)}</div>
         ${accountChipHtml()}
