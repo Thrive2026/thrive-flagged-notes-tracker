@@ -804,6 +804,10 @@ var NOT_COUNTED_RULES = [
   { id: 'linkage_goal',
     applies: function(n, issue, theme){ return isLinkageNote(n) && (theme === 'goal_link' || /treatment (plan|goal)|\bitp\b/i.test(issue)); },
     reason: 'BH Linkage peers don’t have a treatment plan or ITP goals.' },
+  // 12/9/26: hospital contacts are crisis peer support; no treatment plan has been developed yet.
+  { id: 'hospital_goal',
+    applies: function(n, issue, theme){ return /hospital|thriveed|health systems|adamhs|od2a/i.test(n.program || '') && (theme === 'goal_link' || theme === 'progress' || /treatment (plan|goal)|\bitp\b/i.test(issue)); },
+    reason: 'Hospital contacts are crisis peer support. No treatment plan has been developed yet, so there is no goal to link to or earlier progress to measure.' },
   { id: 'linkage_u1_progress',
     applies: function(n, issue, theme){ return isLinkageNote(n) && linkageStep(n) === 'U1' && (theme === 'progress' || /previous|prior|since (the )?last|no progress/i.test(issue)); },
     reason: 'A U1 is the first engagement, so there’s no earlier progress to compare to.' },
@@ -1239,6 +1243,8 @@ function hasReviewActivity(r) { return !!(r.reviewed || r.escalated || r.directo
 function collapseRegenerated(rows) {
   var groups = {}, out = [];
   rows.forEach(function(r){
+    // 12/9/26: the note tools now stamp every save with note_uid, which marks copies of one note exactly.
+    if (r.note_uid) { (groups['uid|' + r.note_uid] = groups['uid|' + r.note_uid] || []).push(r); return; }
     if (!r.client_number || !r.session_date || !r.provider_email) { out.push(r); return; }
     var k = [String(r.provider_email).toLowerCase(), String(r.client_number).trim(), r.session_date, r.note_type || '', r.linkage_code || ''].join('|');
     (groups[k] = groups[k] || []).push(r);
@@ -1302,6 +1308,10 @@ var COACHING_THEMES = {
   scope: 'Scope of practice',
   progress: 'Progress / skill-building',
   plan: 'Forward plan',
+  language: 'Language',
+  medication: 'Medication',
+  support: 'Peer support shown',
+  setting: 'Setting (where engagement started)',
   repetitive: 'Repetitive language',
   cross_client: 'Possible copy-paste between clients',
   ai_only: 'Safety concern not self-reported',
@@ -1321,6 +1331,10 @@ function issueTheme(issue) {
     if (t.indexOf('scope') >= 0) return 'scope';
     if (t.indexOf('progress') >= 0) return 'progress';
     if (t.indexOf('plan') >= 0) return 'plan';
+    if (t.indexOf('language') >= 0) return 'language';
+    if (t.indexOf('medication') >= 0) return 'medication';
+    if (t.indexOf('support') >= 0) return 'support';
+    if (t.indexOf('setting') >= 0) return 'setting';
   }
   if (/goal|treatment plan|\bitp\b/.test(s)) return 'goal_link';
   if (/scope|clinical|therap|diagnos|symptom|case management/.test(s)) return 'scope';
@@ -2712,6 +2726,10 @@ var FIX_TIPS = {
   Scope: 'Describe what the peer shared and what you did, without diagnosing, rating risk, or naming a therapy or technique.',
   Progress: 'Say what changed since last time, good or bad: a step taken, a skill used, or a setback.',
   Plan: 'Give a specific next step with a date, for example where and when you will meet and what you will do.',
+  Language: 'Use person-first words ("Peer", "recent return to use") and fix any sentence the template didn\u2019t finish.',
+  Medication: 'Ask about medication and whether the Peer takes it as prescribed; leave advice about medication to the prescriber.',
+  Support: 'Say what the Peer asked for, what you did about it, and how the Peer responded.',
+  Setting: 'Note where you first met the Peer. Hospital engagements start in the emergency department.',
   Documentation: 'See the issue above and update the note.'
 };
 function coachFixLines(note) {
