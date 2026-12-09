@@ -689,6 +689,9 @@ function computeNoteSimilarity(notes) {
     if (!n.provider_email || !n.session_date) return;
     // BH Linkage contacts (U/G-code) are legitimately templated -- only compare standard notes.
     if (n.note_type && n.note_type !== 'standard') return;
+    // 12/9/26: hospital notes are built from fixed templates (Health Systems; note_type 'hospital', skipped above),
+    // so shared wording is expected. Older hospital notes written in the DAP tool are skipped too.
+    if (/hospital|thriveed|health systems/i.test(n.program || '') || n.source_tool === 'health-systems') return;
     var full = textShingles([n.description_text, n.assessment_text, n.plan_text].filter(Boolean).join(' '));
     var ap = textShingles([n.assessment_text, n.plan_text].filter(Boolean).join(' '));
     if (!full && !ap) return;
@@ -808,6 +811,10 @@ var NOT_COUNTED_RULES = [
   { id: 'hospital_goal',
     applies: function(n, issue, theme){ return /hospital|thriveed|health systems|adamhs|od2a/i.test(n.program || '') && (theme === 'goal_link' || theme === 'progress' || /treatment (plan|goal)|\bitp\b/i.test(issue)); },
     reason: 'Hospital contacts are crisis peer support. No treatment plan has been developed yet, so there is no goal to link to or earlier progress to measure.' },
+  // 12/9/26: hospital notes use fixed template sentences on purpose; only the Peer's own details make them individual.
+  { id: 'hospital_template_wording',
+    applies: function(n, issue, theme){ return /hospital|thriveed|health systems/i.test(n.program || '') && theme === 'individualization' && /templat|generic|boilerplate|standard (wording|phrasing|language)|could apply|swap|interchangeable/i.test(issue); },
+    reason: 'Hospital notes are built from standard template sentences on purpose. They are individual through the Peer\u2019s request, quote, referrals and where the Peer went.' },
   { id: 'linkage_u1_progress',
     applies: function(n, issue, theme){ return isLinkageNote(n) && linkageStep(n) === 'U1' && (theme === 'progress' || /previous|prior|since (the )?last|no progress/i.test(issue)); },
     reason: 'A U1 is the first engagement, so there’s no earlier progress to compare to.' },
