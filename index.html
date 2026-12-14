@@ -1256,19 +1256,98 @@ function collapseRegenerated(rows) {
     var k = [String(r.provider_email).toLowerCase(), String(r.client_number).trim(), r.session_date, r.note_type || '', r.linkage_code || ''].join('|');
     (groups[k] = groups[k] || []).push(r);
   });
+  var newestFirst = function(a, b){ return String(b.created_at || '').localeCompare(String(a.created_at || '')) || String(b.id).localeCompare(String(a.id)); };
   Object.keys(groups).forEach(function(k){
     var g = groups[k];
     if (g.length === 1) { out.push(g[0]); return; }
     var active = g.filter(hasReviewActivity);
-    var pool = active.length ? active : g;
-    pool.sort(function(a, b){ return String(b.created_at || '').localeCompare(String(a.created_at || '')) || String(b.id).localeCompare(String(a.id)); });
-    var keep = pool[0];
-    // Keep every copy someone acted on (each has its own review history); fold in the rest.
-    active.forEach(function(r){ if (r !== keep) out.push(r); });
-    keep._copies = g.length - Math.max(active.length, 1);
-    out.push(keep);
+    if (!active.length) {
+      g.sort(newestFirst);
+      g[0]._copies = g.length - 1;
+      out.push(g[0]);
+      return;
+    }
+    // Keep every copy someone acted on (each has its own review history).
+    active.sort(newestFirst);
+    active.forEach(function(r){ out.push(r); });
+    var rest = g.filter(function(r){ return !hasReviewActivity(r); }).sort(newestFirst);
+    // RESUBMITTED (12/14/26): a copy saved after the note was sent back is the
+    // coach's fix. Keep it so it can come back through review; fold in the rest.
+    var rejected = active.filter(function(r){ return r.review_outcome === 'rejected'; })[0];
+    if (rejected && rest.length && savedAfterSendBack(rest[0], rejected)) {
+      rest[0]._copies = rest.length - 1;
+      out.push(rest[0]);
+    } else {
+      active[0]._copies = (active[0]._copies || 0) + rest.length;
+    }
   });
-  return out;
+  return linkResubmissions(out);
+}
+
+// ── SENT BACK, THEN FIXED (12/14/26, manager request) ──
+// A note sent back to the coach comes back into To review once the coach fixes
+// it, like it would in Pimsy, flagged or not, with the send-back reason on the
+// card. Two ways the tracker can see the fix:
+//   1. The coach saves the note again in the DAP tool: a new copy for the same
+//      coach, client, service date and note type, saved after the send-back.
+//   2. The Pimsy upload shows the note released for review again after the
+//      send-back (pimsy_released_at later than the send-back). This only works
+//      if the hourly Pimsy sync updates pimsy_released_at on a re-release.
+// The sent-back copy leaves Sent back once its fix shows up.
+function noteGroupKey(r) {
+  if (!r.client_number || !r.session_date || !r.provider_email) return null;
+  return [String(r.provider_email).toLowerCase(), String(r.client_number).trim(), r.session_date, r.note_type || '', r.linkage_code || ''].join('|');
+}
+// reviewed_date may be a date or a timestamp. With a date only, the fix has to
+// come on a later day, so a same-day save from before the send-back doesn't count.
+function laterThanReview(when, reviewedDate) {
+  if (!when) return false;
+  if (!reviewedDate) return true;
+  var rd = String(reviewedDate);
+  if (rd.length <= 10) return new Date(when).toLocaleDateString('en-CA') > rd.slice(0, 10);
+  return new Date(when).getTime() > new Date(rd).getTime();
+}
+function savedAfterSendBack(copy, rejected) {
+  if (!copy.created_at) return false;
+  if (rejected.created_at && String(copy.created_at) <= String(rejected.created_at)) return false;
+  return laterThanReview(copy.created_at, rejected.reviewed_date);
+}
+function linkResubmissions(rows) {
+  var latestRejected = {};
+  rows.forEach(function(r){
+    if (!r.reviewed || r.review_outcome !== 'rejected') return;
+    var k = (r.note_uid ? 'uid|' + r.note_uid : null);
+    [k, noteGroupKey(r)].forEach(function(key){
+      if (!key) return;
+      var cur = latestRejected[key];
+      if (!cur || String(r.created_at || '') > String(cur.created_at || '')) latestRejected[key] = r;
+    });
+  });
+  rows.forEach(function(r){
+    if (hasReviewActivity(r)) return;
+    var rej = (r.note_uid && latestRejected['uid|' + r.note_uid]) || latestRejected[noteGroupKey(r)];
+    if (!rej || rej === r || !savedAfterSendBack(r, rej)) return;
+    r._resubmittedFrom = { id: rej.id, by: rej.reviewed_by, date: rej.reviewed_date, reason: rej.reject_reason };
+    rej._resubmitted = true;
+  });
+  return rows;
+}
+function resubmittedInPimsy(n) {
+  return !!(n.reviewed && n.review_outcome === 'rejected' && !n._resubmitted
+    && n.pimsy_released_at && laterThanReview(n.pimsy_released_at, n.reviewed_date));
+}
+// Back in To review after a send-back (either way above).
+function isResubmission(n) {
+  return (!n.reviewed && !!n._resubmittedFrom) || resubmittedInPimsy(n);
+}
+function sendBackInfo(n) {
+  if (n._resubmittedFrom) return n._resubmittedFrom;
+  if (resubmittedInPimsy(n)) return { id: n.id, by: n.reviewed_by, date: n.reviewed_date, reason: n.reject_reason };
+  return null;
+}
+// Still waiting on the coach: sent back, and no fix seen yet.
+function isWaitingOnCoach(n) {
+  return n.reviewed && n.review_outcome === 'rejected' && !n._resubmitted && !resubmittedInPimsy(n);
 }
 
 // ── RELEASED FOR REVIEW ONLY (12/1/26, narrowed 12/4/26) ──
@@ -1427,6 +1506,7 @@ function isAwaitingScan(n) {
   return !n.compliance_grade && !n.compliance_graded_at && !noteHasAnyFlag(n);
 }
 function noteNeedsReview(n) {
+  if (isResubmission(n)) return true; // a fixed note always comes back, flagged or not
   return !n.reviewed && !isHistorical(n) && noteHasAnyFlag(n);
 }
 
@@ -1465,6 +1545,7 @@ function notePriority(n) {
   if (sim.length) return 4;
   if (n.compliance_grade === 'Needs Improvement') return 5;
   if (n.itp_flagged) return 6;
+  if (isResubmission(n)) return 6;
   return 7;
 }
 function matchesFlagFilter(n) {
@@ -1934,9 +2015,9 @@ function drillIntoProvider(email) {
 
 function queueCount(q) {
   return allNotes.filter(function(n){
-    if (isHistorical(n)) return false; // archived notes live in the Archive tab
     if (q === 'unreviewed') return noteNeedsReview(n);
-    if (q === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
+    if (isHistorical(n)) return false; // archived notes live in the Archive tab
+    if (q === 'sent_back') return isWaitingOnCoach(n);
     if (q === 'approved') return n.reviewed && n.review_outcome === 'approved';
     if (q === 'not_in_pimsy') return isNotInPimsy(n);
     if (q === 'director_escalated') return n.director_escalated && !n.director_escalated_ack;
@@ -2129,12 +2210,13 @@ function renderNotesList() {
     // Clean start 11/23 (director's request): notes submitted before TRACKER_START
     // show only in the Archive tab, never in the other note views.
     if (currentMode === 'archive') return isHistorical(n);
+    if (currentMode === 'flagged' && currentFilter === 'unreviewed' && isResubmission(n)) return true;
     if (isHistorical(n)) return false;
     if (currentMode === 'team') return true; // Team Notes: every note in scope
     if (currentMode === 'escalated') return matchesEscFilter(n) && (showHandledEscalations || isEscalationOpen(n));
     if (currentFilter === 'all_flagged') return noteHasAnyFlag(n) && !isHistorical(n);
     if (currentFilter === 'unreviewed') return noteNeedsReview(n);
-    if (currentFilter === 'sent_back') return n.reviewed && n.review_outcome === 'rejected';
+    if (currentFilter === 'sent_back') return isWaitingOnCoach(n);
     if (currentFilter === 'approved') return n.reviewed && n.review_outcome === 'approved';
     if (currentFilter === 'not_in_pimsy') return isNotInPimsy(n);
     if (currentFilter === 'escalated_any') return n.director_escalated || n.escalated || n.ur_referred;
@@ -2841,7 +2923,10 @@ function renderNoteCard(note) {
   // ── Status chips (right side): only where the note IS, not why it's flagged.
   var status = [];
   if (note.reviewed && note.review_outcome === 'approved') status.push('<span class="badge badge-reviewed">Approved</span>');
-  if (note.reviewed && note.review_outcome === 'rejected') status.push('<span class="badge badge-rejected">Sent back</span>');
+  var resub = sendBackInfo(note);
+  if (resub) status.push('<span class="badge badge-other" title="Sent back to the coach, then fixed and resubmitted">Resubmitted</span>');
+  else if (note._resubmitted) status.push('<span class="badge badge-reviewed" title="The coach saved a fixed version, which went back to To review">Sent back &middot; fixed</span>');
+  else if (note.reviewed && note.review_outcome === 'rejected') status.push('<span class="badge badge-rejected">Sent back</span>');
   if (note.director_escalated) status.push('<span class="badge badge-director-escalated">Director' + (note.director_escalated_ack ? ' ✓' : '') + '</span>');
   if (note.escalated) status.push('<span class="badge badge-escalated">Clinical Dir.' + (note.resolved ? ' ✓' : '') + '</span>');
   if (note.ur_referred) status.push('<span class="badge badge-escalated">UR' + (note.ur_resolved ? ' ✓' : '') + '</span>');
@@ -2852,12 +2937,13 @@ function renderNoteCard(note) {
 
   // ── One-line "why flagged".
   var reasons = flagSummary(note);
+  if (resub) reasons.unshift({ t: 'Resubmitted after send-back', c: 'info' });
   var whyHtml = reasons.length
     ? '<div class="nc-why">' + reasons.map(function(r){ return '<span class="why-chip why-' + r.c + '">' + escapeHtml(r.t) + '</span>'; }).join('') + '</div>'
     : '<div class="nc-why"><span class="why-chip why-ok">' + (isAwaitingScan(note) ? 'Not scanned yet' : 'Routine — no flags') + '</span></div>';
 
   // ── Details panel contents (hidden until "Review").
-  var prompts = note.reviewed ? [] : reviewPrompts(note);
+  var prompts = (note.reviewed && !isResubmission(note)) ? [] : reviewPrompts(note);
   var promptsHtml = prompts.length
     ? '<div class="nc-section"><div class="nc-label">What to look at</div><ul class="nc-list">' + prompts.map(function(p){ return '<li class="rp-' + p.level + '">' + escapeHtml(p.text) + '</li>'; }).join('') + '</ul></div>'
     : '';
@@ -2910,7 +2996,7 @@ function renderNoteCard(note) {
       + (note.reviewed ? '' : '<label class="nc-menu-check"><input type="checkbox" id="alsoApprove_' + note.id + '"/> Also approve the note</label>')
       + escItems + '</div></details>'
     : '';
-  if (!note.reviewed) {
+  if (!note.reviewed || isResubmission(note)) {
     acts += '<button class="nc-btn approve" id="approveBtn_' + note.id + '">Approve</button>'
       + '<button class="nc-btn send" id="rejectBtn_' + note.id + '">Send back to coach</button>';
   }
@@ -2921,7 +3007,7 @@ function renderNoteCard(note) {
   return `
     <div class="note-card nc${tone}" data-id="${escapeHtml(String(note.id))}">
       <div class="nc-head">
-        ${(!note.reviewed && currentMode === 'flagged') ? '<input type="checkbox" class="nc-check" data-id="' + escapeHtml(String(note.id)) + '"' + (selectedIds[note.id] ? ' checked' : '') + ' title="Select for bulk approve"/>' : ''}
+        ${((!note.reviewed || isResubmission(note)) && currentMode === 'flagged') ? '<input type="checkbox" class="nc-check" data-id="' + escapeHtml(String(note.id)) + '"' + (selectedIds[note.id] ? ' checked' : '') + ' title="Select for bulk approve"/>' : ''}
         <div class="nc-main">
           <div class="nc-title"><span class="client">${escapeHtml(note.client_number || 'No client #')}</span><span class="nc-dot">·</span><span class="nc-num${hasPimsyNumber(note) ? '' : ' pending'}" title="${hasPimsyNumber(note) ? 'Pimsy note number' : 'The Pimsy note number appears once the Pimsy Notes upload is connected. Tracker ID: ' + escapeHtml(noteNumberLabel(note))}">${escapeHtml(noteNumberDisplay(note))}</span><span class="nc-dot">·</span>${escapeHtml(note.program || '—')}<span class="nc-dot">·</span>${dateStr}${note.created_at ? '<span class="nc-dot">·</span><span title="Released for review (submitted)">Released ' + new Date(note.created_at).toLocaleDateString() + '</span>' : ''}</div>
           ${note._copies ? '<div class="nc-sub" title="The DAP note tool saves a copy every time Generate is clicked">Generated ' + (note._copies + 1) + ' times for this client and date. Showing the latest.</div>' : ''}
@@ -2930,6 +3016,7 @@ function renderNoteCard(note) {
         <div class="nc-status">${status.join('')}</div>
       </div>
       ${whyHtml}
+      ${resub ? '<div class="ev-box"><div class="nc-label">You sent this back' + (resub.by ? ' <span class="nc-score">' + escapeHtml(resub.by) + (resub.date ? ' &middot; ' + escapeHtml(fmtD(resub.date)) : '') + '</span>' : '') + '</div><div class="ev-item ev-info"><div class="ev-title">' + (resub.reason ? 'What to fix: &ldquo;' + escapeHtml(resub.reason) + '&rdquo;' : 'No reason was written when it was sent back.') + '</div><div class="ev-sub">Check that this was fixed, then approve or send it back again.' + (resubmittedInPimsy(note) ? ' The coach fixed it in Pimsy, so the text below is the version from before the fix. Read the note in Pimsy.' : '') + '</div></div></div>' : ''}
       ${evHtml}
       <div class="nc-actions">${acts}</div>
       <div class="note-content nc-details" id="noteContent_${note.id}" style="display:none;">
