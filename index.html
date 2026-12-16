@@ -1224,11 +1224,25 @@ function isNotInPimsy(n) {
   var noDigits = !/\d{3,}/.test(String(n.client_number || ''));
   if (noDigits && /^(U1|U2|G)/i.test(String(n.linkage_code || ''))) return false;
   var made = n.created_at ? new Date(n.created_at) : null;
-  return !!made && (Date.now() - made.getTime()) > NOT_IN_PIMSY_DAYS * 86400000;
+  if (!made || (Date.now() - made.getTime()) <= NOT_IN_PIMSY_DAYS * 86400000) return false;
+  // 12/16/26: a note dated after the last Pimsy upload can't have a match yet, so it
+  // isn't counted. The latest service date with a Pimsy match stands in for the upload date.
+  var last = latestPimsyMatchedDate();
+  return !last || String(n.session_date || '').slice(0, 10) <= last;
+}
+var _lastPimsyDate = { n: null, d: null };
+function latestPimsyMatchedDate() {
+  if (_lastPimsyDate.n === allNotes) return _lastPimsyDate.d;
+  var d = null;
+  allNotes.forEach(function(x){ if (hasPimsyNumber(x)) { var s = String(x.session_date || '').slice(0, 10); if (!d || s > d) d = s; } });
+  _lastPimsyDate = { n: allNotes, d: d };
+  return d;
 }
 function hasPimsyNumber(n) { return n.pimsy_note_number != null && n.pimsy_note_number !== ''; }
 function noteNumberDisplay(n) {
-  return hasPimsyNumber(n) ? 'Note #' + String(n.pimsy_note_number) : 'Pimsy note # pending';
+  // 12/16/26: near-date matches (Pimsy service date 1-3 days off) are labeled approximate.
+  if (!hasPimsyNumber(n)) return 'Pimsy note # pending';
+  return 'Note #' + String(n.pimsy_note_number) + (n.pimsy_match_kind === 'near' ? ' (approx.)' : '');
 }
 function matchesNoteNumber(n, q) {
   q = String(q || '').trim().replace(/^#/, '').toLowerCase();
@@ -1247,6 +1261,14 @@ function matchesNoteNumber(n, q) {
 // that copy is kept instead. The card says how many copies were folded in.
 function isHistoryOnly(n) { return Array.isArray(n.other_flags) && n.other_flags.indexOf('History-Only') > -1; }
 function hasReviewActivity(r) { return !!(r.reviewed || r.escalated || r.director_escalated || r.ur_referred); }
+// CLINICAL NOTES (12/16/26): Psychotherapy Note tool notes are graded against the
+// clinical rubric and reviewed by the Clinical Director in the Clinical Director Hub,
+// not here. They're left out of every tracker view, count and dashboard.
+function isClinicalNote(r) {
+  return r.note_type === 'psychotherapy' || /psychotherapy/i.test(String(r.program || ''));
+}
+function peerNotesOnly(rows) { return (rows || []).filter(function(r){ return !isClinicalNote(r); }); }
+
 function collapseRegenerated(rows) {
   var groups = {}, out = [];
   rows.forEach(function(r){
@@ -1329,6 +1351,20 @@ function linkResubmissions(rows) {
     if (!rej || rej === r || !savedAfterSendBack(r, rej)) return;
     r._resubmittedFrom = { id: rej.id, by: rej.reviewed_by, date: rej.reviewed_date, reason: rej.reject_reason };
     rej._resubmitted = true;
+  });
+  // 12/16/26 fix: a sent-back copy stays "fixed" once any later copy was saved
+  // after the send-back, even after that copy is approved or sent back itself.
+  // Before, approving the fix put the original back in Sent back.
+  var byKey = {};
+  rows.forEach(function(r){
+    [r.note_uid ? 'uid|' + r.note_uid : null, noteGroupKey(r)].forEach(function(key){
+      if (key) (byKey[key] = byKey[key] || []).push(r);
+    });
+  });
+  rows.forEach(function(rej){
+    if (!rej.reviewed || rej.review_outcome !== 'rejected' || rej._resubmitted) return;
+    var peers = (rej.note_uid ? byKey['uid|' + rej.note_uid] || [] : []).concat(byKey[noteGroupKey(rej)] || []);
+    if (peers.some(function(x){ return x !== rej && savedAfterSendBack(x, rej); })) rej._resubmitted = true;
   });
   return rows;
 }
@@ -1740,7 +1776,7 @@ async function loadAndRenderDashboard() {
   }
 
   await loadMyDisputes();
-  var rel = releasedOnly(collapseRegenerated(data || []));
+  var rel = releasedOnly(collapseRegenerated(peerNotesOnly(data || [])));
   releaseGate = { active: rel.active, hidden: rel.hidden };
   allNotes = rel.rows;
   await loadProvisionalStatus();
@@ -1797,7 +1833,7 @@ function renderShell(loading) {
               <div class="filter-tab" data-filter="sent_back" title="Notes you sent back to the coach to fix">Sent back<span class="qcount" data-q="sent_back"></span></div>
               <div class="filter-tab" data-filter="escalated_any" data-group="esc" title="Notes sent to a Director, the Clinical Director or Utilization Review">Escalated<span class="qcount" data-q="escalated_any"></span></div>
               <div class="filter-tab" data-filter="approved" title="Notes you or another reviewer approved since ${TRACKER_START_LABEL}. Search by Note # or client to find one again.">Approved<span class="qcount" data-q="approved"></span></div>
-              <div class="filter-tab" data-filter="not_in_pimsy" title="Notes from the DAP tool with no matching Pimsy note after ${NOT_IN_PIMSY_DAYS} days. Usually the note wasn\u2019t entered in Pimsy, or the client # was typed differently. Check with the coach.">Not in Pimsy yet<span class="qcount" data-q="not_in_pimsy"></span></div>
+              <div class="filter-tab" data-filter="not_in_pimsy" title="Notes made in the DAP tool more than ${NOT_IN_PIMSY_DAYS} days ago, dated on or before the latest Pimsy Notes upload, with no matching Pimsy note. Usually the note wasn\u2019t entered in Pimsy, the client # or service date was typed differently, or the coach\u2019s name didn\u2019t match. Check with the coach.">Not in Pimsy yet<span class="qcount" data-q="not_in_pimsy"></span></div>
               <div class="filter-tab" data-filter="all_flagged" title="Every flagged note in the date window, reviewed or not">All</div>
             </span>
             <span id="escTabs" class="fb-tabs" style="display:none">
@@ -2113,7 +2149,7 @@ async function loadArchiveAll() {
   }
   var have = {};
   allNotes.forEach(function(n){ have[String(n.id)] = true; });
-  var extra = collapseRegenerated((res.data || []).filter(function(n){ return !have[String(n.id)]; }));
+  var extra = collapseRegenerated(peerNotesOnly(res.data || []).filter(function(n){ return !have[String(n.id)]; }));
   allNotes = allNotes.concat(extra);
   noteSimilarity = computeNoteSimilarity(allNotes);
   archiveLoaded = true;
@@ -2203,10 +2239,7 @@ function renderNotesList() {
     if (currentProviderFilter !== 'all' && String(n.provider_email || '').toLowerCase() !== currentProviderFilter) return false;
     if (currentManagerFilter !== 'all' && managerFor(n.provider_email) !== currentManagerFilter) return false;
     if (!matchesFlagFilter(n)) return false;
-    if (currentSearch) {
-      var hay = (String(n.client_number || '') + ' ' + String(n.provider_email || '') + ' ' + coachName(n.provider_email) + ' #' + noteNumber(n) + ' ' + noteNumber(n)).toLowerCase();
-      if (hay.indexOf(currentSearch) < 0) return false;
-    }
+    if (currentSearch && !matchesSearch(n, currentSearch)) return false;
     // Clean start 11/23 (director's request): notes submitted before TRACKER_START
     // show only in the Archive tab, never in the other note views.
     if (currentMode === 'archive') return isHistorical(n);
@@ -2238,6 +2271,15 @@ function renderNotesList() {
   }
   if (filtered.length === 0) {
     updateBulkBar();
+    var elsewhere = currentSearch ? allNotes.filter(function(n){ return matchesSearch(n, currentSearch); }).length : 0;
+    if (elsewhere) {
+      listEl.innerHTML = '<div class="empty-state"><p>None in this tab with these filters. ' + elsewhere + ' note' + (elsewhere === 1 ? '' : 's') + ' matching \u201C' + escapeHtml(currentSearch) + '\u201D ' + (elsewhere === 1 ? 'is' : 'are') + ' in other tabs or hidden by a filter. Try All Team Notes with the flag filter set to All' + (allNotes.some(function(n){ return matchesSearch(n, currentSearch) && isHistorical(n); }) ? ', or Archive' : '') + '.</p></div>';
+      return;
+    }
+    if (currentSearch) {
+      listEl.innerHTML = '<div class="empty-state"><p>No notes matching \u201C' + escapeHtml(currentSearch) + '\u201D in the notes loaded. The tracker only has notes made in the DAP tool, and only loads the date window under Filters. If the note was written straight into Pimsy, it won\u2019t be here.</p></div>';
+      return;
+    }
     listEl.innerHTML = '<div class="empty-state"><p>' + ((currentMode === 'flagged' && currentFilter === 'unreviewed') ? 'All caught up — no flagged notes waiting for review on your team.' : (currentMode === 'escalated' ? 'Nothing open has been escalated to you.' : (currentMode === 'archive' ? 'No archived notes match this filter.' : 'No notes match this filter.'))) + '</p></div>';
     return;
   }
@@ -2328,6 +2370,25 @@ function renderNotesList() {
   });
   updateBulkBar();
   bindCardActions(filtered);
+}
+
+// Search box (12/16/26): Pimsy shows client numbers as "G-C-30220" and the DAP tool
+// usually has "GC30220" or "30220", so dashes and spaces are ignored, and a client #
+// search also matches on the digits alone.
+function searchKey(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9@.]/g, ''); }
+function matchesSearch(n, q) {
+  var hay = (String(n.client_number || '') + ' ' + String(n.provider_email || '') + ' ' + coachName(n.provider_email) + ' #' + noteNumber(n) + ' ' + noteNumber(n)).toLowerCase();
+  if (hay.indexOf(q) >= 0) return true;
+  var k = searchKey(q);
+  if (k.length >= 3 && searchKey(hay).indexOf(k) >= 0) return true;
+  // Client # by digits: "G-C-30220" finds client 30220 however it was typed.
+  if (/^[a-z]{0,3}[\s-]*[a-z]?[\s-]*\d{3,}([\s-]+\d+)?$/i.test(q.trim())) {
+    var qd = (q.match(/\d+/) || [''])[0].replace(/^0+/, '');
+    // First run of digits: some coaches type the Pimsy note # (B-C-38525-684256) as the client #.
+    var cd = (String(n.client_number || '').match(/\d+/) || [''])[0].replace(/^0+/, '');
+    if (qd && qd === cd) return true;
+  }
+  return false;
 }
 
 // Note # box: one note, whatever tab or filter it would normally sit under.
@@ -3009,7 +3070,7 @@ function renderNoteCard(note) {
       <div class="nc-head">
         ${((!note.reviewed || isResubmission(note)) && currentMode === 'flagged') ? '<input type="checkbox" class="nc-check" data-id="' + escapeHtml(String(note.id)) + '"' + (selectedIds[note.id] ? ' checked' : '') + ' title="Select for bulk approve"/>' : ''}
         <div class="nc-main">
-          <div class="nc-title"><span class="client">${escapeHtml(note.client_number || 'No client #')}</span><span class="nc-dot">·</span><span class="nc-num${hasPimsyNumber(note) ? '' : ' pending'}" title="${hasPimsyNumber(note) ? 'Pimsy note number' : 'The Pimsy note number appears once the Pimsy Notes upload is connected. Tracker ID: ' + escapeHtml(noteNumberLabel(note))}">${escapeHtml(noteNumberDisplay(note))}</span><span class="nc-dot">·</span>${escapeHtml(note.program || '—')}<span class="nc-dot">·</span>${dateStr}${note.created_at ? '<span class="nc-dot">·</span><span title="Released for review (submitted)">Released ' + new Date(note.created_at).toLocaleDateString() + '</span>' : ''}</div>
+          <div class="nc-title"><span class="client">${escapeHtml(note.client_number || 'No client #')}</span><span class="nc-dot">·</span><span class="nc-num${hasPimsyNumber(note) ? '' : ' pending'}" title="${hasPimsyNumber(note) ? (note.pimsy_match_kind === 'near' ? 'Approximate match: the Pimsy service date is 1-3 days off from this note. Check the number in Pimsy.' : 'Pimsy note number') : 'The Pimsy note number appears once the Pimsy Notes upload is connected. Tracker ID: ' + escapeHtml(noteNumberLabel(note))}">${escapeHtml(noteNumberDisplay(note))}</span><span class="nc-dot">·</span>${escapeHtml(note.program || '—')}<span class="nc-dot">·</span>${dateStr}${note.created_at ? '<span class="nc-dot">·</span><span title="Released for review (submitted)">Released ' + new Date(note.created_at).toLocaleDateString() + '</span>' : ''}</div>
           ${note._copies ? '<div class="nc-sub" title="The DAP note tool saves a copy every time Generate is clicked">Generated ' + (note._copies + 1) + ' times for this client and date. Showing the latest.</div>' : ''}
           <div class="nc-sub"><span title="${escapeHtml(note.provider_email || '')}">${escapeHtml(coachName(note.provider_email))}</span>${note.provider_email ? ' · ' + escapeHtml(managerFor(note.provider_email)) : ''}<button class="nc-open" id="collapseToggle_${note.id}" title="The full Description, Assessment and Plan, what to look at, history, and the message to the coach">Show full note ▾</button></div>
         </div>
@@ -3246,7 +3307,7 @@ async function loadCaseloadPatterns() {
     container.innerHTML = '<div class="empty-state"><p>Error loading notes: ' + escapeHtml(notesErr.message) + '</p></div>';
     return;
   }
-  notes = releasedOnly(collapseRegenerated(notes || [])).rows;
+  notes = releasedOnly(collapseRegenerated(peerNotesOnly(notes || []))).rows;
   patternNotesById = {};
   notes.forEach(function(n){ patternNotesById[String(n.id)] = n; });
 
