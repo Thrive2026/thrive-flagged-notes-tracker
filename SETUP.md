@@ -1,6 +1,6 @@
 # Thrive Flagged Notes Tracker
 
-Single-file app (`index.html`) — oversight/compliance tool for managers and directors: shows flagged clinical notes for the staff each signed-in reviewer supervises (via the `roster` table's `manager_id`). Deployed as a static site on Render, auto-deploying from this repo's `main` branch.
+Single-file app (`index.html`) — oversight/compliance tool for managers and directors: shows flagged peer support notes (Community, BH Linkage, Courts, Jail and Health Systems) for the staff each signed-in reviewer supervises (via the `roster` table's `manager_id`). Deployed as a static site on Render, auto-deploying from this repo's `main` branch.
 
 ## Deploy
 
@@ -19,13 +19,14 @@ Split out of the `thrive-hub` repo (previously `tracker.html`) on 9/11/26. It do
 - Sign-in error messages are escaped before they're shown.
 - Phones: the top bar shortens, and the scope line hides below 640px.
 - Already up to standard before this pass: every request uses the signed-in Supabase client, nothing is kept in browser storage, and nothing loads before sign-in.
-- **Still open:** the `grade-notes` Edge Function source (`edge/grade-notes/index.ts`) wasn't part of this review. Confirm it checks the caller against `reviewers` before grading (see Compliance checks below).
+- ~~Still open: confirm `grade-notes` checks the caller against `reviewers`.~~ Closed 12/3/26: only the cron job or a signed-in reviewer can run it.
 
 ## Live URL
 
 `https://thrive-flagged-notes-tracker.onrender.com`, confirmed live 9/11/26. These link here:
 - the `thrive-hub` landing page
-- Community, Hospital, Courts & Jail, Crisis Center and BH Linkage hubs
+- Community, Health Systems, Courts & Jail, Crisis Center and BH Linkage hubs
+- the personal hubs (Sarah Neff's Community director hub first)
 - Director Hub
 - Clinical Director Hub (`HUB_LINKS.flaggedNotesTracker`)
 
@@ -53,7 +54,7 @@ All thresholds live in the `COACHING` and `SIM_*` constants in `index.html`, and
 This is a utilization management and oversight tool. Nobody reads every note. Every note gets scanned, and managers only work the notes that come back flagged.
 
 1. **Scan.** The safety scan (`ai_concern_flagged`) runs when the note is submitted. When any reviewer opens the tracker, it grades the ungraded notes in their scope in the background against the UM rubric, newest first, up to 60 per visit (`AUTO_SCAN` in `index.html`). It also checks for repetitive or copied language.
-2. **Two views.** **Team Notes** (the default) shows every note from the providers on the reviewer's roster, flagged or not, 100 at a time, filtered by flag type, provider and date window. Org-wide reviewers see every division. **Flagged Notes** shows only flagged notes, with the review queues: Needs Review (sorted by urgency: risk the coach didn't report → reported concern → copy-paste across clients → Non-Compliant → repetitive → Needs Improvement → ITP update), Sent Back to Coach, Director, Clinical Director, Utilization Review, and All Flagged.
+2. **Views (as of 12/16/26).** The top tabs are **Review Queue** (the default), **Escalated to Me** (directors and org-wide), **Team Notes** ("All Team Notes" for directors), **Caseload Patterns**, **Archive** and **Leadership Dashboard**. Review Queue has sub-tabs: **To review** (sorted by urgency: risk the coach didn't report → reported concern → unknown author / copy-paste across clients → Non-Compliant → repetitive → Needs Improvement → ITP update or resubmitted), **Sent back**, **Escalated** (with Director / Clinical Director / Utilization Review chips), **Approved**, **Not in Pimsy yet** and **All**. To review is grouped by coach, with bulk approve. Team Notes shows every note from the reviewer's roster, flagged or not, 100 at a time. Directors who have open escalations land on Escalated to Me.
 3. **Prompt.** Each flagged card has a **What to review** box that says what to read and what the likely next step is.
 4. **Act.** The options are Approve, **Send Back to Coach**, **Escalate to Director**, **Escalate to Clinical Director**, or **Refer to Utilization Review**. Each has its own queue tab and open count.
 
@@ -81,7 +82,7 @@ If you don't run the UR SQL, everything else still works. The Refer to Utilizati
 
 ## How grading runs (Edge Function `grade-notes`)
 
-Grading happens in the Supabase Edge Function `grade-notes` (source: `edge/grade-notes/index.ts`). It holds the Anthropic API key and the UM rubric. It runs three ways:
+Grading happens in the Supabase Edge Function `grade-notes` (source: `edge/grade-notes/index.ts`). It holds the AI connection and the rubrics: the peer UM rubric, and the clinical rubric for Clinical Notes tool notes. It runs three ways:
 
 1. **On a schedule (pg_cron):** does the bulk of the grading, whether or not anyone has the tracker open.
 2. **Auto-scan:** when a reviewer opens the tracker, it grades up to 60 ungraded notes in that reviewer's scope, newest first (`AUTO_SCAN`). This catches up recent notes between scheduled runs.
@@ -89,9 +90,11 @@ Grading happens in the Supabase Edge Function `grade-notes` (source: `edge/grade
 
 Once the scheduled job reliably keeps up, you can set `AUTO_SCAN.enabled = false` to cut API cost.
 
-**Compliance checks (Privacy Officer, 42 CFR Part 2):**
-- **The note text goes to Anthropic.** Confirm the API key in the function's secrets belongs to the BAA-covered Anthropic account, the same one the Thrive-Tools note generators use.
-- **The function has to check who's calling it.** Supabase accepts the public anon key as a valid token, so `verify_jwt` on its own doesn't block outsiders. The function should look up the caller's session in `reviewers` before grading anything. Otherwise anyone with the page source can run up API cost.
+**Compliance status (Privacy Officer, 42 CFR Part 2), checked 12/16/26:**
+- **The live grader sends note text to Anthropic's API directly** (`api.anthropic.com`, secret `ANTHROPIC_API_KEY`), with no date masking. **Anthropic declined Thrive's API BAA**, so this path is not BAA-covered. Since 12/16 it also sends psychotherapy note text.
+- **Fix, delivered 12/16:** `grade-notes Bedrock.ts` moves the grader to Claude on AWS Bedrock (AWS BAA accepted 12/8), using the same AWS secrets as `note-ai`. It has the peer, psychotherapy and case management rubrics, masks dates before sending, and has a test mode (`{"test": true}` with the service role key; grades two made-up notes, writes nothing). The 12/9 Bedrock version was either never deployed or was replaced by the 12/16 clinical-rubric update. **Every future grader change must be made on the Bedrock file**, or the function goes back to Anthropic's API.
+- Decision 12/16: grading keeps running until the Bedrock version is live. Add the notes graded without a BAA to the open breach risk assessment.
+- **Caller check (in place since 12/3):** only the cron job (service role) or a signed-in user in `reviewers` can run it. Supabase accepts the public anon key as a valid token, so `verify_jwt` alone wouldn't block outsiders.
 
 ## Who sees what (changed 10/29/26)
 
@@ -146,7 +149,7 @@ This is keyword matching in the page, not a second AI read. It points the review
 Each pattern card has **Show the notes behind this**: note #, date, coach, presentation, goal progress, stage, any concern, the risk sentences, and the full note text.
 
 ### Note numbers
-Every card shows **Note #**. There's a **Note #** box next to search that finds one note in any tab, ignoring the other filters. The main search box matches note numbers too.
+Every card shows **Note #**. *(12/4/26: the separate Note # box was folded into the one search box. Typing `#1234`, or a number that exactly matches a note's Pimsy note #, jumps to that note in any tab.)*
 The number shown is `pimsy_note_number` when that column is filled. Until then, it's the tracker's own record id, which **won't match Pimsy's note number**.
 
 ### Not counted (Debra West's BH Linkage feedback)
@@ -191,7 +194,7 @@ Debra's "risk because it was in a hospital" and "past thoughts of harm" flags co
 ### Start date: notes submitted on or after 11/23/26 (12/1/26, director's request)
 `TRACKER_START` in `index.html` (`'2026-11-23'`). Notes submitted before it are archived:
 - **Not counted:** Needs Review, All Flagged, the risk count, grading progress, and the Leadership Dashboard's Safety Trend, Compliance and Provider Coaching (the manager and coach data points).
-- **Archive tab:** every pre-11/23 note lives there and nowhere else. It isn't in Review Queue, Escalated to Me, any queue tab or Team Notes. The Archive tab shows how many old escalations or UR referrals are still open, and the action buttons still work there if someone wants to close them out. The Note # box still finds archived notes, with a "Before 11/23/26" badge.
+- **Archive tab:** every pre-11/23 note lives there and nowhere else. It isn't in Review Queue, Escalated to Me, any queue tab or Team Notes. The Archive tab shows how many old escalations or UR referrals are still open, and the action buttons still work there if someone wants to close them out. Searching by note # still finds archived notes, with a "Before 11/23/26" badge.
 - The date window under Filters still applies, so set it to All time to see older archived notes.
 - **Unchanged:** Escalations and Utilization keep their full windows.
 - **Caseload Patterns** still reads full client history, but only shows a pattern that includes a note from 11/23 on.
@@ -208,7 +211,7 @@ Debra's "risk because it was in a hospital" and "past thoughts of harm" flags co
 - Every issue must end with the exact words from the note in quotes, or `(missing)`, so the tracker can highlight them exactly.
 - The caller check was already in place: only the cron job or a signed-in reviewer can run it. That closes the earlier "Still open" item about checking callers against `reviewers`.
 
-Still to confirm (Privacy Officer): the `ANTHROPIC_API_KEY` secret belongs to the Anthropic account covered by the BAA. *(12/16/26: this key now also grades clinician psychotherapy notes, so this check covers those too.)*
+~~Still to confirm: the `ANTHROPIC_API_KEY` secret belongs to a BAA-covered account.~~ *(12/16/26: it doesn't. Anthropic declined the BAA. See Compliance status under How grading runs.)*
 
 ### "Doesn't apply" feedback (12/4/26)
 Under each documentation issue on a card there's a **Doesn't apply?** link. One click opens a 4-option pick list:
@@ -256,7 +259,7 @@ grant select, insert, delete on flag_disputes to authenticated;
 ```
 
 ### Note numbers (12/4/26)
-Cards no longer show the tracker's internal ID as "Note #". Managers were trying to match it against Pimsy, and it never would. Until the Pimsy Notes upload fills `pimsy_note_number`, cards say **Pimsy note # pending**, with the internal ID in the tooltip. The Note # box still finds notes by either number.
+Cards no longer show the tracker's internal ID as "Note #". Managers were trying to match it against Pimsy, and it never would. Until the Pimsy Notes upload fills `pimsy_note_number`, cards say **Pimsy note # pending**, with the internal ID in the tooltip. Search still finds notes by either number.
 
 ### Manager meeting changes (12/4/26)
 - **Approve and escalate.** The Escalate menu now has an **Also approve the note** box on open notes, so a manager can approve the documentation and send the concern up in one step. The toast reads, for example, "Escalated to the Clinical Director and approved," with Undo for the approval. The Escalate menu also stays available on notes that are already approved.
@@ -306,4 +309,27 @@ Full details are in **PIMSY_NOTE_NUMBERS.md** in this repo. Setup SQL: `sql/Pims
 
 ## Psychotherapy notes (12/16/26)
 
-Notes from the Psychotherapy Note tool (`note_type = 'psychotherapy'`) are **not shown in this tracker**. `grade-notes` grades them against a separate clinical rubric, and they're reviewed in the Clinical Director Hub's **Clinical Note Review** tab. The clinical rubric is pending Muneera's review.
+Notes from the Clinical Notes tool (formerly Psychotherapy Note; `note_type` `'psychotherapy'` or `'case_management'`, listed in `CLINICAL_NOTE_TYPES` in `index.html`) are **not shown in this tracker**: not in any tab, count, pattern or dashboard. They're reviewed by the Clinical Director in the Clinical Director Hub's **Clinical Note Review** tab.
+
+Rule (Brandon, 12/16/26): **every peer support note goes to this tracker** (Community, BH Linkage, Courts, Jail and Health Systems hospital notes). **Clinical notes go only to the Clinical Director.**
+
+Still open:
+- Until `grade-notes Bedrock.ts` is deployed, the live grader grades case management notes with the **peer** rubric. The Bedrock version gives them their own rubric (`CM_RUBRIC`).
+- The clinical rubric, including the case management standards, is pending Muneera's sign-off.
+
+## Alignment pass (12/16/26)
+
+Checked against the ecosystem standard after work in another session. Already at standard: sign-in card, account menu, Feedback button, "← Thrive Services Hub" link, org name, signed-in client only, nothing in browser storage, paged reads, escaped output, review actions through `review_note_action()`.
+
+Changes in `index.html`:
+- **Clinical notes:** case management notes are kept out along with psychotherapy notes (`CLINICAL_NOTE_TYPES`). The Leadership Dashboard and its copy-paste check now leave clinical notes out too (before, they counted in Safety Trend, Compliance and Provider Coaching).
+- **Health Systems notes:** one test, `isHospitalNote()` (program contains Hospital, ThriveED, Health Systems, ADAMHS or OD2A, or `note_type 'hospital'`, or `source_tool 'health-systems'`), is used by the goal/progress rule, the template-wording rule and the copy-paste skip. Before, the last two missed ADAMHS and OD2A. Hospital notes are no longer treated as BH Linkage notes (their `note_type` isn't `'standard'`, so the Linkage rules could apply to them).
+- **Setting fix tip** now matches the grader rubric: ADAMHS engagements start in the ED; inpatient support after that is expected.
+- **Less client data in the browser:** Caseload Patterns and the Leadership Dashboard read `sli_assessments` and `client_pattern_acks` only for the clients in the reviewer's own notes (org-wide: all), in pages of 1,000. Before, every row came to every manager's browser and was filtered there, and the reads stopped silently at 1,000 rows.
+
+Earlier changes this file didn't describe yet:
+- **Review actions (11/11/26):** every Approve / Send back / Escalate / Utilization Review action goes through the `review_note_action()` database function (`Note Reviews and Provisional Charts.sql`). It checks scope, writes only review columns, stamps the reviewer's name server-side and logs to `note_reviews`.
+- **Provisional charts (11/11/26):** between a client's provisional assessment and full assessment (from `client_assessment_status`, filled by the Pimsy Notes upload), goal-link issues aren't counted.
+- **Hospital rules (12/9/26):** no goal-link or progress issues; standard template wording isn't an individualization issue; no copy-paste check. Policy sign-off with Muneera still open (same as `NOT_COUNTED_RULES`).
+- **Sent back, then fixed (12/14/26, fixed 12/16):** a sent-back note comes back to To review, with the send-back reason, when the coach saves it again in the DAP tool, or when the Pimsy upload shows it released again (only if the hourly sync updates `pimsy_released_at` on a re-release). The original stays "Sent back · fixed".
+- **Search (12/16/26):** ignores dashes and spaces, and matches a client # on its digits, so "G-C-30220" finds "GC30220" and "30220".

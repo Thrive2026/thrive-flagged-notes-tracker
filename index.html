@@ -691,7 +691,7 @@ function computeNoteSimilarity(notes) {
     if (n.note_type && n.note_type !== 'standard') return;
     // 12/9/26: hospital notes are built from fixed templates (Health Systems; note_type 'hospital', skipped above),
     // so shared wording is expected. Older hospital notes written in the DAP tool are skipped too.
-    if (/hospital|thriveed|health systems/i.test(n.program || '') || n.source_tool === 'health-systems') return;
+    if (isHospitalNote(n)) return;
     var full = textShingles([n.description_text, n.assessment_text, n.plan_text].filter(Boolean).join(' '));
     var ap = textShingles([n.assessment_text, n.plan_text].filter(Boolean).join(' '));
     if (!full && !ap) return;
@@ -778,7 +778,14 @@ function isGoalLinkIssue(issue) { return issueTheme(issue) === 'goal_link'; }
 // The real fix is the grader rubric (SETUP.md); these clear the backlog
 // that was graded before it.
 // ══════════════════════════════════════════════════════════════════
+// Health Systems (hospital) notes: crisis peer support under ADAMHS or OD2A funding.
+// One test used by every hospital rule, so they all match the same programs (12/16/26).
+var HOSPITAL_PROGRAM_RE = /hospital|thriveed|health systems|adamhs|od2a/i;
+function isHospitalNote(n) {
+  return HOSPITAL_PROGRAM_RE.test(String(n.program || '')) || n.note_type === 'hospital' || n.source_tool === 'health-systems';
+}
 function isLinkageNote(n) {
+  if (isHospitalNote(n)) return false; // hospital notes aren't BH Linkage, even though their note_type isn't 'standard'
   return !!((n.note_type && n.note_type !== 'standard') || /linkage/i.test(String(n.program || '')));
 }
 
@@ -809,11 +816,11 @@ var NOT_COUNTED_RULES = [
     reason: 'BH Linkage peers don’t have a treatment plan or ITP goals.' },
   // 12/9/26: hospital contacts are crisis peer support; no treatment plan has been developed yet.
   { id: 'hospital_goal',
-    applies: function(n, issue, theme){ return /hospital|thriveed|health systems|adamhs|od2a/i.test(n.program || '') && (theme === 'goal_link' || theme === 'progress' || /treatment (plan|goal)|\bitp\b/i.test(issue)); },
+    applies: function(n, issue, theme){ return isHospitalNote(n) && (theme === 'goal_link' || theme === 'progress' || /treatment (plan|goal)|\bitp\b/i.test(issue)); },
     reason: 'Hospital contacts are crisis peer support. No treatment plan has been developed yet, so there is no goal to link to or earlier progress to measure.' },
   // 12/9/26: hospital notes use fixed template sentences on purpose; only the Peer's own details make them individual.
   { id: 'hospital_template_wording',
-    applies: function(n, issue, theme){ return /hospital|thriveed|health systems/i.test(n.program || '') && theme === 'individualization' && /templat|generic|boilerplate|standard (wording|phrasing|language)|could apply|swap|interchangeable/i.test(issue); },
+    applies: function(n, issue, theme){ return isHospitalNote(n) && theme === 'individualization' && /templat|generic|boilerplate|standard (wording|phrasing|language)|could apply|swap|interchangeable/i.test(issue); },
     reason: 'Hospital notes are built from standard template sentences on purpose. They are individual through the Peer\u2019s request, quote, referrals and where the Peer went.' },
   { id: 'linkage_u1_progress',
     applies: function(n, issue, theme){ return isLinkageNote(n) && linkageStep(n) === 'U1' && (theme === 'progress' || /previous|prior|since (the )?last|no progress/i.test(issue)); },
@@ -1330,11 +1337,14 @@ function matchesNoteNumber(n, q) {
 // that copy is kept instead. The card says how many copies were folded in.
 function isHistoryOnly(n) { return Array.isArray(n.other_flags) && n.other_flags.indexOf('History-Only') > -1; }
 function hasReviewActivity(r) { return !!(r.reviewed || r.escalated || r.director_escalated || r.ur_referred); }
-// CLINICAL NOTES (12/16/26): Psychotherapy Note tool notes are graded against the
-// clinical rubric and reviewed by the Clinical Director in the Clinical Director Hub,
-// not here. They're left out of every tracker view, count and dashboard.
+// CLINICAL NOTES (12/16/26): notes from the Clinical Notes tool (psychotherapy and
+// case management) are graded against the clinical rubric and reviewed by the
+// Clinical Director in the Clinical Director Hub, not here. They're left out of every
+// tracker view, count and dashboard. This tracker is for peer support notes only:
+// Community, BH Linkage, Courts, Jail and Health Systems (hospital).
+var CLINICAL_NOTE_TYPES = ['psychotherapy', 'case_management'];
 function isClinicalNote(r) {
-  return r.note_type === 'psychotherapy' || /psychotherapy/i.test(String(r.program || ''));
+  return CLINICAL_NOTE_TYPES.indexOf(String(r.note_type || '').toLowerCase()) > -1 || /psychotherapy/i.test(String(r.program || ''));
 }
 function peerNotesOnly(rows) { return (rows || []).filter(function(r){ return !isClinicalNote(r); }); }
 
@@ -2953,7 +2963,7 @@ var FIX_TIPS = {
   Language: 'Use person-first words ("Peer", "recent return to use") and fix any sentence the template didn\u2019t finish.',
   Medication: 'Ask about medication and whether the Peer takes it as prescribed; leave advice about medication to the prescriber.',
   Support: 'Say what the Peer asked for, what you did about it, and how the Peer responded.',
-  Setting: 'Note where you first met the Peer. Hospital engagements start in the emergency department.',
+  Setting: 'Note where you first met the Peer. ADAMHS hospital engagements start in the emergency department; supporting the Peer on an inpatient unit after that is expected.',
   Documentation: 'See the issue above and update the note.'
 };
 function coachFixLines(note) {
@@ -3385,14 +3395,16 @@ async function loadCaseloadPatterns() {
   patternNotesById = {};
   notes.forEach(function(n){ patternNotesById[String(n.id)] = n; });
 
-  var { data: acks, error: acksErr } = await sb.from('client_pattern_acks').select('*');
-  if (acksErr) {
-    console.warn('[Caseload Patterns] Could not load acknowledgments (patterns will still show, just without ack state): ' + acksErr.message);
-  }
-  acks = acks || [];
-
   var withoutClientNumber = notes.filter(function(n){ return !n.client_number; }).length;
   var byClient = groupNotesByClient(notes);
+  // Org-wide reviewers read every client; everyone else only the clients in their own notes.
+  var scopeClients = scopedProviderEmails() === null ? null : Object.keys(byClient);
+
+  var acksRes = await fetchForClients('client_pattern_acks', '*', scopeClients);
+  if (acksRes.error) {
+    console.warn('[Caseload Patterns] Could not load acknowledgments (patterns will still show, just without ack state): ' + acksRes.error.message);
+  }
+  var acks = acksRes.data || [];
 
   // FIX (BUG-14, 9/4): the util_step_down/util_step_up detectors need each client's FULL SLI
   // assessment history (to compare the last two levels), not just the current one -- fetch it
@@ -3400,7 +3412,7 @@ async function loadCaseloadPatterns() {
   // notes, the same trick loadLeadershipDashboard uses since sli_assessments has no
   // provider/roster link of its own.
   var sliHistoryByClient = {};
-  var sliHistRes = await sb.from(SLI_TABLE).select('client_number, final_support_level, assessment_date').order('assessment_date', { ascending: true });
+  var sliHistRes = await fetchForClients(SLI_TABLE, 'client_number, final_support_level, assessment_date', scopeClients, { orderBy: 'assessment_date' });
   if (!sliHistRes.error) {
     (sliHistRes.data || []).forEach(function(r) {
       if (!r.client_number || !byClient[r.client_number]) return;
@@ -3547,6 +3559,30 @@ var LEADERSHIP_MONTHS_BACK = 9;
 var UTILIZATION_WEEKS_BACK = 8;
 var SLI_TABLE = 'sli_assessments';
 
+// Client-level rows (SLI assessments, pattern acknowledgments) for only the clients in
+// this reviewer's own notes (12/16/26). Before, the whole table came to every manager's
+// browser and was filtered there. clients = null means org-wide: every row.
+// Reads in pages of 1,000, and in groups of 100 client numbers.
+async function fetchForClients(table, cols, clients, opts) {
+  opts = opts || {};
+  function build(list) {
+    var q = sb.from(table).select(cols);
+    if (opts.currentOnly) q = q.eq('is_current', true);
+    if (list) q = q.in('client_number', list);
+    if (opts.orderBy && opts.orderBy !== 'client_number') q = q.order(opts.orderBy, { ascending: true });
+    return q.order('client_number', { ascending: true });
+  }
+  if (clients === null) return fetchAllRows(function(from, to){ return build(null).range(from, to); });
+  var out = [];
+  for (var i = 0; i < clients.length; i += 100) {
+    var chunk = clients.slice(i, i + 100);
+    var r = await fetchAllRows(function(from, to){ return build(chunk).range(from, to); });
+    if (r.error) return r;
+    out = out.concat(r.data || []);
+  }
+  return { data: out, error: null };
+}
+
 async function loadLeadershipDashboard() {
   var container = document.getElementById('leadershipMode');
   container.innerHTML = '<div class="loading-state">Loading leadership dashboard&hellip;</div>';
@@ -3586,29 +3622,29 @@ async function loadLeadershipDashboard() {
     return;
   }
 
-  // SLI table may not exist yet in every environment -- degrade gracefully
-  // rather than blocking the whole dashboard if the utilization piece isn't set up.
+  // Peer support notes only: Clinical Notes tool notes belong to the Clinical Director Hub (12/16/26).
+  var leadNotes = peerNotesOnly(notesRes.data || []);
+
+  // SLI rows only for the clients in this reviewer's own notes (org-wide: every client),
+  // so a manager's browser never receives other divisions' client-level SLI data
+  // (the SLI table itself has no provider/roster link). Degrades gracefully if the
+  // SLI table isn't set up: the Utilization tab is just empty.
+  var scopedClientList = null;
+  if (scopedProviderEmails() !== null) {
+    var scopedClients = {};
+    leadNotes.forEach(function(n){ if (n.client_number) scopedClients[n.client_number] = true; });
+    scopedClientList = Object.keys(scopedClients);
+  }
   var sliRows = [];
-  var sliRes = await sb.from(SLI_TABLE).select('client_number, final_support_level, assessment_date, is_current').eq('is_current', true);
+  var sliRes = await fetchForClients(SLI_TABLE, 'client_number, final_support_level, assessment_date, is_current', scopedClientList, { currentOnly: true });
   if (!sliRes.error) sliRows = sliRes.data || [];
 
   // FIX (BUG-14, 9/4): the "SLI Trend" column needs each client's full assessment history
   // (last two levels), not just the current one -- a separate query from the is_current-only
   // one above, which the rest of the Utilization tab still relies on.
   var sliHistoryRows = [];
-  var sliHistRes = await sb.from(SLI_TABLE).select('client_number, final_support_level, assessment_date').order('assessment_date', { ascending: true });
+  var sliHistRes = await fetchForClients(SLI_TABLE, 'client_number, final_support_level, assessment_date', scopedClientList, { orderBy: 'assessment_date' });
   if (!sliHistRes.error) sliHistoryRows = sliHistRes.data || [];
-
-  // Scope SLI rows to clients that actually appear in this reviewer's notes,
-  // so a division director's Utilization tab doesn't leak other divisions'
-  // client-level SLI data (the SLI table itself has no provider/roster link).
-  var scopeEmails = scopedProviderEmails();
-  if (scopeEmails !== null) {
-    var scopedClients = {};
-    (notesRes.data || []).forEach(function(n){ if (n.client_number) scopedClients[n.client_number] = true; });
-    sliRows = sliRows.filter(function(r){ return scopedClients[r.client_number]; });
-    sliHistoryRows = sliHistoryRows.filter(function(r){ return scopedClients[r.client_number]; });
-  }
 
   var sliHistoryByClient = {};
   sliHistoryRows.forEach(function(r) {
@@ -3623,13 +3659,13 @@ async function loadLeadershipDashboard() {
   var simMap = {};
   var textRes = await fetchAllRows(function(from, to) {
     return scopeNotesQuery(sb.from(TABLE)
-      .select('id, provider_email, client_number, session_date, note_type, description_text, assessment_text, plan_text')
+      .select('id, provider_email, client_number, session_date, note_type, program, description_text, assessment_text, plan_text')
       .gte('session_date', coachSinceStr)
       .order('session_date', { ascending: true })
       .order('id', { ascending: true })).range(from, to);
   });
   if (textRes.error) console.warn('Could not load note text for repetitive-language check', textRes.error);
-  else simMap = computeNoteSimilarity(textRes.data || []);
+  else simMap = computeNoteSimilarity(peerNotesOnly(textRes.data || []));
 
   // Flag Feedback (org-wide only): every "doesn't apply" mark, for the monthly rule review.
   allDisputes = null;
@@ -3640,7 +3676,7 @@ async function loadLeadershipDashboard() {
     });
     if (!dRes.error) allDisputes = dRes.data || [];
   }
-  renderLeadershipDashboard(notesRes.data || [], sliRows, utilSinceStr, sliHistoryByClient, simMap, coachSinceStr);
+  renderLeadershipDashboard(leadNotes, sliRows, utilSinceStr, sliHistoryByClient, simMap, coachSinceStr);
 }
 
 function monthKey(dateStr) {
