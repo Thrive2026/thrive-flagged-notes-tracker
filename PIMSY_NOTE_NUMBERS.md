@@ -66,6 +66,23 @@ Rules:
 | Hourly match | Supabase function `sync_pimsy_note_numbers()` |
 | Setup SQL | `Pimsy Note Numbers Setup.sql` (this repo, `sql/` folder) |
 
+## When two Pimsy notes look the same
+
+Sometimes a coach has two Pimsy notes for the same client on the same day. The hourly match then breaks the tie with what the DAP tool saved (added 12/16/26):
+
+- **Telehealth vs. in person:** the session type vs. "GT" or "TeleHealth" in the Pimsy billing code
+- **MH vs. SUD:** the service focus vs. "(MH)" or "(SUD)" in the billing code
+- **BH Linkage G9009 referrals:** the referral type in the note (food, clothing, housing...) vs. the billing code
+
+These matches are labeled `tiebreak`. If it's still a tie (for example, two `(H0038) Community Peer Support (SUD)` notes the same day), the match skips it. Only the coach's Pimsy Note # can settle those.
+
+To see who has the most skipped notes, run `Unclear Pimsy Matches by Coach.sql` (in the `sql` folder). To undo every tie-break match:
+
+```sql
+update public.dap_note_analytics set pimsy_note_number = null, pimsy_released_at = null,
+       pimsy_match_kind = null where pimsy_match_kind = 'tiebreak';
+```
+
 ## How the hourly match treats a coach-entered number
 
 `sync_pimsy_note_numbers()` runs every hour. For a note with a coach-entered number:
@@ -87,7 +104,7 @@ All created by `Pimsy Note Numbers Setup.sql`. It's safe to run more than once.
 | `set_entered_pimsy_note_number(p_note_uid, p_email, p_number)` | function | Saves a coach-entered number. Returns how many rows it updated (0 = not found). Callable from the DAP tool. |
 | `pimsy_note_number_check` | view | Notes where the coach's number and the matched number disagree. Not readable with the public key. |
 | `pimsy_data_freshness()` | function | Newest Pimsy release date, for the tracker banner. Dates and counts only. Signed-in users only. |
-| `sync_pimsy_note_numbers()` | function | The hourly match. Updated 12/16/26 to confirm coach-entered numbers (step 2b) and report `entered_numbers_not_found`. |
+| `sync_pimsy_note_numbers()` | function | The hourly match. Updated 12/16/26 to confirm coach-entered numbers (step 2b, `entered_numbers_not_found`) and break ties (steps 3-4, `decided_by_tiebreak`). |
 
 Useful checks:
 
