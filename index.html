@@ -1475,6 +1475,9 @@ function releasedOnly(rows) {
   if (!Object.keys(progs).length) return { rows: rows, active: false, hidden: 0 };
   var kept = rows.filter(function(r){
     if (has(r) || r.reviewed || r.escalated || r.director_escalated || r.ur_referred) return true;
+    // 12/16/26: a number the coach typed in the DAP tool, not yet confirmed by a Pimsy upload,
+    // says nothing about whether the note was released. Keep the note in view.
+    if (r.pimsy_number_entered && r.pimsy_match_kind === 'typed') return true;
     if (!progs[r.program || '']) return true;
     if (!hasPimsyNumber(r)) return true;
     return false;

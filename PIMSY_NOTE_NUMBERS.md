@@ -12,8 +12,10 @@ The number can get to the tracker in two ways:
 
 | Way | How | How fast |
 |---|---|---|
-| Coach enters it | The coach types the Pimsy Note # in the DAP tool, either before writing or after pasting | Right away |
-| Hourly match | Supabase matches tool notes to the Pimsy Notes file uploaded in the Data & Staff Hub | Only as current as the last upload |
+| Coach enters it | The coach types the Pimsy Note # in the DAP tool, either before writing or after pasting | Right away, then confirmed at the next upload |
+| Hourly match | Supabase matches tool notes to the Pimsy Notes file uploaded in the Data & Staff Hub, by client #, date and coach | Only as current as the last upload |
+
+Some coaches also type the Pimsy note # into the Client Number box. The hourly match handles that too.
 
 Entering the number is optional for coaches. The hourly match still covers every note, but **only if someone uploads the Pimsy Notes file every weekday.**
 
@@ -48,7 +50,7 @@ While the data is stale:
 3. **Pimsy Note # box under the note, with a Save button.** For coaches who paste first and get the number after.
 
 Rules:
-- Numbers only, 3 to 12 digits. "#482913" and "Note #482913" are cleaned up to 482913.
+- Pimsy note numbers look like `B-C-38525-684256`. Letters, numbers and dashes are allowed. "Note # b-c-38525-684256" is cleaned up to `B-C-38525-684256`. Spaces are removed.
 - The tool refuses the client number by mistake.
 - A coach can only update their own notes from the last 14 days.
 - The Pimsy Note # is never sent to the AI.
@@ -64,6 +66,16 @@ Rules:
 | Hourly match | Supabase function `sync_pimsy_note_numbers()` |
 | Setup SQL | `Pimsy Note Numbers Setup.sql` (this repo, `sql/` folder) |
 
+## How the hourly match treats a coach-entered number
+
+`sync_pimsy_note_numbers()` runs every hour. For a note with a coach-entered number:
+
+1. **The number is in the upload, within 3 days of the session date:** it's confirmed. The note gets Pimsy's exact number and release date, marked `typed`, and later passes never change it.
+2. **The upload covers that date but the number isn't in it:** probably a typo. If the usual client/date/coach match finds a note, that number replaces it, and the note shows in `pimsy_note_number_check`. The run summary counts these as `entered_numbers_not_found`.
+3. **The upload doesn't reach that date yet:** nothing changes until a newer upload arrives.
+
+The coach's original entry is always kept in `pimsy_number_entered`. If a later upload contains it, step 1 puts it back.
+
 ## Supabase objects
 
 All created by `Pimsy Note Numbers Setup.sql`. It's safe to run more than once.
@@ -75,6 +87,7 @@ All created by `Pimsy Note Numbers Setup.sql`. It's safe to run more than once.
 | `set_entered_pimsy_note_number(p_note_uid, p_email, p_number)` | function | Saves a coach-entered number. Returns how many rows it updated (0 = not found). Callable from the DAP tool. |
 | `pimsy_note_number_check` | view | Notes where the coach's number and the matched number disagree. Not readable with the public key. |
 | `pimsy_data_freshness()` | function | Newest Pimsy release date, for the tracker banner. Dates and counts only. Signed-in users only. |
+| `sync_pimsy_note_numbers()` | function | The hourly match. Updated 12/16/26 to confirm coach-entered numbers (step 2b) and report `entered_numbers_not_found`. |
 
 Useful checks:
 
@@ -85,8 +98,11 @@ select public.pimsy_data_freshness();
 -- Coach-entered numbers that disagree with Pimsy
 select * from public.pimsy_note_number_check;
 
--- Run the hourly match by hand
+-- Run the hourly match by hand (the summary includes entered_numbers_not_found)
 select public.sync_pimsy_note_numbers();
+
+-- See the current hourly match code
+select pg_get_functiondef('public.sync_pimsy_note_numbers'::regproc);
 ```
 
 ## Troubleshooting
@@ -98,10 +114,13 @@ Run `select public.sync_pimsy_note_numbers();` and refresh the tracker. If it's 
 The note didn't save with its ID, the coach's email doesn't match, or the note is older than 14 days. The hourly match will still look for it.
 
 **A note shows the wrong Pimsy number.**
-Check `pimsy_note_number_check`. If the coach's number is wrong, fix it in the table or have the coach save the right one.
+Check `pimsy_note_number_check`. If the coach's number was a typo, the number on file is usually right. If the number on file is wrong, have the coach save the right one (within 14 days), or fix `pimsy_number_entered` in the table and run the hourly match.
+
+**A coach's number says "should look like B-C-38525-684256".**
+The box needs at least three digits and only letters, numbers and dashes. Copy the number straight from Pimsy.
 
 ## Open items
 
-- [ ] Confirm whether `sync_pimsy_note_numbers()` overwrites numbers coaches entered. The mismatch check only works if it does. To see the function: `select pg_get_functiondef('public.sync_pimsy_note_numbers'::regproc);`
+- [x] Hourly match updated to confirm coach-entered numbers (12/16/26).
 - [ ] Ask Pimsy about an API or a scheduled nightly export, so the daily upload can be automatic.
 - [ ] Name an owner and a backup for the daily upload (above).
